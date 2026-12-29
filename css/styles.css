@@ -367,6 +367,19 @@ body:has(#screen[data-screen="study"]) :is(#topbar, #screen) { width: 100%; }
 #study-back .grade-4 { margin-top: auto; padding-top: 16px; }
 #study-back .grade-4 button { min-height: 64px; }
 
+/* Карточка «Скажи фразу вслух» */
+.phrase-ru { font-size: min(1.625rem, 7vw); }
+.phrase-es { font-size: min(1.5rem, 6.6vw); }
+.phrase-es mark { background: none; color: var(--warn); text-decoration: underline; text-underline-offset: 4px; }
+.phrase-timer { height: 6px; width: min(220px, 70%); margin: 6px auto 0; border-radius: 6px; background: var(--line); overflow: hidden; }
+.phrase-timer span { display: block; height: 100%; background: var(--sea); transform-origin: left; animation: phrase-time linear forwards; }
+.phrase-timer.stopped span { animation-play-state: paused; }
+@keyframes phrase-time { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.phrase-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.phrase-acts button { margin: 0 !important; min-height: 44px; }
+#study-repeat-status:empty { display: none; }
+.link-btn { display: block; min-height: 44px; margin: 2px auto 0; padding: 6px 12px; background: none; border: 0; box-shadow: none; color: var(--muted); font-size: .875rem; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+
 /* ── Аудио / диалог ─────────────────────────────────── */
 .dlg-controls { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
 .dlg-controls button { margin: 0; }
