@@ -379,7 +379,7 @@ export async function extractMemory(existingNotes, userMsg, assistantMsg, knownT
 export const ROLEPLAY_START = '(Начни сцену своей первой репликой.)';
 
 function sceneBrief(scene) {
-  return `Сцена: ${scene.title}\nТвоя роль: ${scene.role}\nОбстановка: ${scene.setting}\nЦель ученика: ${scene.goal}`;
+  return `Сцена: ${scene.title}\nТвоя роль: ${scene.role}\nОбстановка: ${scene.setting}\nЦель ученика: ${scene.goal}${(scene.targets || []).length ? `\nЭто вторая попытка той же сцены. По ходу разговора дай ученику естественный повод сказать эти фразы, но сам их не произноси и в "hint" не подставляй: ${scene.targets.join(' | ')}` : ''}`;
 }
 
 export async function roleplayReply(scene, history) {

@@ -20,10 +20,10 @@ test('dailyGoal: всё сделано', () => {
   assert.equal(g.complete, true);
 });
 
-test('dailyGoal: 20 повторений засчитывают шаг даже при остатке; чат — от 3 сообщений', () => {
+test('dailyGoal: 20 повторений засчитывают шаг даже при остатке; разговор — только сценка', () => {
   assert.equal(dailyGoal({ queueLeft: 40, activity: { review: 20 } }).steps[0].done, true);
-  assert.equal(dailyGoal({ activity: { chat: 2 } }).steps[2].done, false);
-  assert.equal(dailyGoal({ activity: { chat: 3 } }).steps[2].done, true);
+  assert.equal(dailyGoal({ activity: { chat: 5, reading: 1 } }).steps[2].done, false);
+  assert.equal(dailyGoal({ activity: { roleplay: 1 } }).steps[2].done, true);
 });
 
 test('mergeActivity: максимум по каждому счётчику', () => {
