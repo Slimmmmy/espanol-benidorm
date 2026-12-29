@@ -11,7 +11,8 @@ import { escapeHtml } from './util.js';
 import { autoSync } from './sync.js';
 
 const MAX_ITEMS = 50;
-const HIDE_ON = new Set(['chat', 'roleplay']); // там своё поле ввода внизу экрана
+// Где кнопка только мешает: своё поле ввода внизу, ответы у нижнего края, своя кнопка записи, настройки.
+const HIDE_ON = new Set(['chat', 'roleplay', 'study', 'drills', 'speech', 'placement', 'session', 'dictionary', 'progress', 'settings', 'notify', 'voice']);
 const DONE = new Set(['added', 'exists', 'empty', 'dismissed']);
 
 // ── Чистые функции ───────────────────────────────────
@@ -233,7 +234,7 @@ async function onAction(ev) {
 export function initCapture() {
   if (el('cap-fab')) return;
   document.body.insertAdjacentHTML('beforeend', `
-    <button id="cap-fab" aria-label="Быстро записать слово">${icon('plus', 'ic')}<span>слово</span></button>
+    <button id="cap-fab" aria-label="Быстро записать слово">${icon('plus', 'ic')}</button>
     <div id="cap-toast" role="status"></div>
     <div id="cap-sheet">
       <div class="cap-panel">
@@ -244,7 +245,7 @@ export function initCapture() {
           <input id="cap-input" type="text" placeholder="как услышали…" autocomplete="off" autocapitalize="off" enterkeyhint="done">
           <button id="cap-add">Записать</button>
         </div>
-        <input id="cap-ctx" type="text" placeholder="где услышали (необязательно): бар, рынок, сосед…" autocomplete="off">
+        <input id="cap-ctx" type="text" placeholder="где услышали: бар, рынок…" autocomplete="off">
         <p id="cap-status" class="status"></p>
         <div id="cap-list"></div>
       </div>
@@ -285,7 +286,20 @@ export function initCapture() {
       submit(cap.text);
     }
   };
-  window.addEventListener('hashchange', () => { handleHash(); refreshFab(); });
+  window.addEventListener('hashchange', () => {
+    if (sheetOpen) closeSheet(); // панель не должна оставаться поверх другого раздела
+    el('cap-fab').classList.remove('away');
+    handleHash();
+    refreshFab();
+  });
+  // Листают вниз, то есть читают, — кнопка уходит с текста; листнули вверх — возвращается.
+  let lastY = window.scrollY;
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    if (Math.abs(y - lastY) < 8) return;
+    el('cap-fab').classList.toggle('away', y > lastY && y > 40);
+    lastY = y;
+  }, { passive: true });
   window.addEventListener('online', processQueue);
   handleHash();
   refreshFab();

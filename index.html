@@ -25,6 +25,7 @@
     import { initVoice } from './js/tts.js';
     import { refreshBadge } from './js/reminders.js';
     import { initCapture, processQueue } from './js/capture.js';
+    import { initViewport } from './js/viewport.js';
     import { ensureWordUids } from './js/db.js';
     import './js/today.js';
     import './js/session.js';
@@ -51,6 +52,7 @@
     // Просим браузер не стирать данные при нехватке места (Safari иначе может очистить их через 7 дней без визитов).
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     ensureWordUids().catch(() => {});
+    initViewport();
     startApp();
     initCapture();
     await initVoice();

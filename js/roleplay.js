@@ -215,8 +215,8 @@ function mountScene(container) {
     <p id="rp-status" class="status"></p>
     <div id="rp-bar" class="chat-bar">
       ${canRecognize() ? `<button id="rp-mic" aria-label="Сказать по-испански">${icon('mic')}</button>` : ''}
-      <input id="rp-input" type="text" placeholder="Tu respuesta…" autocapitalize="sentences">
-      <button id="rp-send">➤</button>
+      <textarea id="rp-input" rows="1" placeholder="Tu respuesta…" aria-label="Ваша реплика" autocapitalize="sentences" enterkeyhint="send"></textarea>
+      <button id="rp-send" aria-label="Отправить">➤</button>
     </div>
     ${canRecognize() ? `<button id="rp-hf" class="ghost hf-btn${handsFree ? ' on' : ''}" aria-pressed="${handsFree}">${icon('mic', 'ic ic-sm')} Разговор без рук</button>` : ''}
     <button id="rp-end" class="ghost">🏁 Завершить и получить разбор</button>
