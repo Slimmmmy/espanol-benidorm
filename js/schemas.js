@@ -136,6 +136,7 @@ export const CONVO_REVIEW = obj({
   register: str,
   messages: arr(obj({
     from: { type: 'string', enum: ['me', 'them'] },
+    author: str, // имя в группе; в личной переписке пусто
     text: str,
     translation: str,
     verdict: { type: 'string', enum: ['ok', 'minor', 'error', 'not_spanish', ''] },
