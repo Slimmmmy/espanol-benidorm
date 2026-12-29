@@ -2,7 +2,7 @@
 // Все ошибки попадают в «слабые темы», по которым Учитель подбирает уроки.
 import { addMistake, getAllWords, putWord } from './db.js';
 import { newCard } from './srs.js';
-import { normalizeText } from './util.js';
+import { normalizeText, similarity } from './util.js';
 import { wordKey } from './wordkey.js';
 
 const clip = (s, n = 300) => String(s ?? '').trim().slice(0, n);
@@ -22,7 +22,8 @@ export function mistakesFromLesson(lesson, answers, results, now = Date.now()) {
   exercises.forEach((ex, i) => {
     const r = (results || [])[i];
     if (!r || r.correct) return;
-    const expected = ex.type === 'choice' ? (ex.options || [])[ex.answer] : ex.expected;
+    // Для свободного ответа берём исправленную фразу самого ученика: образец из ключа может быть совсем о другом.
+    const expected = ex.type === 'choice' ? (ex.options || [])[ex.answer] : (r.corrected || ex.expected);
     let phrase = (answers || [])[i] || '(без ответа)';
     let corrected = expected || '';
     // Выбор варианта в предложении с пропуском: сохраняем целую фразу — так из неё выйдет карточка.
@@ -34,11 +35,17 @@ export function mistakesFromLesson(lesson, answers, results, now = Date.now()) {
     const m = normalizeMistake({
       phrase,
       corrected,
-      topic: ex.topic || lesson.topic,
+      topic: r.topic || ex.topic || lesson.topic,
     }, 'lesson', now + i);
     if (m) out.push(m);
   });
   return out;
+}
+
+// Можно ли по ошибочной фразе догадаться до ответа. Раньше из свободных ответов выходили карточки, где
+// «правильно» — чужой образец на другую тему: такую исправить невозможно.
+export function isSolvableFix(wrong, right) {
+  return String(right || '').split(/\s+\/\s+/).some((v) => similarity(wrong, v) >= 0.5);
 }
 
 // Ошибка → карточка «Исправьте фразу» в общей очереди FSRS: через дни вы вспоминаете исправление.
@@ -50,6 +57,7 @@ export function makeFixCard(m) {
   if (!/[a-záéíóúñü]/i.test(right) || wrong === '(без ответа)') return null;
   if (right.split(/\s+/).length < 2) return null; // одно слово без контекста — плохая карточка
   if (normalizeText(wrong) === normalizeText(right)) return null;
+  if (!isSolvableFix(wrong, right)) return null;
   return { kind: 'fix', es: right, wrong, ru: m.topic || '', topic: m.topic || '', source: m.source || '', createdAt: m.createdAt || Date.now() };
 }
 

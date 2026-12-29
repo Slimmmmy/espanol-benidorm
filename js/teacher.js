@@ -363,7 +363,8 @@ async function checkLesson(container) {
       if (!el) return;
       const right = ex.type === 'choice' ? (ex.options || [])[ex.answer] : ex.expected;
       el.innerHTML = `<div class="${x.correct ? 'gr-ok' : 'gr-bad'}">${x.correct ? '✅ Верно' : '❌ Не совсем'}</div>
-        ${!x.correct && right ? `<div class="tb-es">Правильно: <b>${e(right)}</b></div>` : ''}
+        ${!x.correct && x.corrected ? `<div class="tb-es">Ваша фраза без ошибок: <b>${e(x.corrected)}</b></div>` : ''}
+        ${!x.correct && right ? `<div class="tb-es">${x.corrected ? 'Образец' : 'Правильно'}: <b>${e(right)}</b></div>` : ''}
         ${x.comment ? `<div class="word-ex">${e(x.comment)}</div>` : ''}
         ${ex.why ? `<div class="tb-note">Почему: ${e(ex.why)}</div>` : ''}`;
       enableWordPick(el);
@@ -381,7 +382,8 @@ async function checkLesson(container) {
         if (nx) nextBtn = `<button id="tb-go-next" class="big">${icon('arrow', 'ic ic-sm')} ${e(stepLabel(nx))}: ${e(nx.title)}</button>`;
       } else {
         verdict = `<div class="gr-bad">Нужно ${Math.round(PASS * 100)}% (${Math.ceil(PASS * total)} из ${total}). Перечитайте разбор и теорию — в следующий раз упражнения будут новые.</div>`;
-        nextBtn = `<button id="tb-retry-ex" class="big">Новые упражнения</button>`;
+        nextBtn = `<button id="tb-retry-ex" class="big">Новые упражнения</button>
+          ${nx && nx.id !== step.id ? `<button id="tb-go-next" class="ghost wide">Идти дальше: ${e(nx.title)}</button>` : ''}`;
       }
     }
     container.querySelector('#tch-results').innerHTML = `
