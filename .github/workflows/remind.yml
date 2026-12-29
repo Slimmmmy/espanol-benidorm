@@ -11,11 +11,21 @@ on:
         required: false
         default: 'test'
 concurrency: remind
+permissions:
+  contents: read
+  actions: write # нужно шагу «Не дать GitHub отключить расписание»
 jobs:
   remind:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # В публичных репозиториях GitHub отключает расписание после 60 дней без активности.
+      # Повторное включение через API сбрасывает этот счётчик. Сбой здесь не мешает напоминанию.
+      - name: Не дать GitHub отключить расписание
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/remind.yml/enable"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
