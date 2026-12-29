@@ -36,6 +36,7 @@ export function normalizeReading(r) {
       fragment: String(g.fragment).trim(), explanation: String(g.explanation || '').trim(),
     })),
     level: String((r && r.level) || '').trim(),
+    ...(r && r.incomplete ? { incomplete: true } : {}),
   };
 }
 
@@ -190,6 +191,7 @@ async function renderPage(container) {
     <h1>${e(p.title)}</h1>
     <div class="rd-meta muted">${e([p.book, fmtDate(p.date)].filter(Boolean).join(' · '))}${p.level ? ` <span class="chip rd-level">${e(p.level)}</span>` : ''}</div>
 
+    ${p.incomplete ? '<div class="study-card cut-note" role="status">⚠️ Страница разобрана не целиком: не хватает конца текста, перевода или слов. Снимите её ещё раз по частям — например, по половине страницы.</div>' : ''}
     ${p.summary ? `<section class="study-card rd-summary"><h2>Смысл</h2><p>${e(p.summary)}</p></section>` : ''}
 
     <section>

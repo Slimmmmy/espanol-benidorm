@@ -4,6 +4,10 @@
 // правило сам — поэтому объяснения не «плывут» от раза к разу. В конце каждого блока — повторение (repaso).
 // Только данные и чистые функции: экран — в teacher.js.
 
+// Теория дописана до конца? Шпаргалка — последнее поле ответа: если её нет, ответ был оборван
+// (так же узнаём обрезанные уроки, сохранённые прошлыми версиями).
+export const isTheoryComplete = (t) => !!t && !t.incomplete && Array.isArray(t.summary) && t.summary.length > 0;
+
 export const UNITS = [
   { n: 1, level: 'A1', title: 'Hola, soy…', ru: 'Знакомство', lessons: [
     { id: 'l1', title: 'Кто я: ser и личные местоимения', es: 'Me llamo… soy de…', topic: 'ser и estar',

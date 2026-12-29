@@ -1,5 +1,5 @@
 import { getSetting } from './db.js';
-import { extractJson, recentMessages } from './util.js';
+import { extractJson, dropUnfinished, recentMessages } from './util.js';
 import { WORD_ENRICH_SYSTEM, DIALOGUE_SYSTEM, GRAMMAR_SYSTEM, SPEECH_COACH_SYSTEM, DAILY_WORDS_SYSTEM, LESSON_GEN_SYSTEM, LESSON_REVIEW_SYSTEM, COURSE_GEN_SYSTEM, CHAT_TUTOR_SYSTEM, ASSIGNMENT_GEN_SYSTEM, ASSIGNMENT_CHECK_SYSTEM, MEMORY_EXTRACT_SYSTEM, VOICE_COACH_HINT, ROLEPLAY_SYSTEM, ROLEPLAY_DEBRIEF_SYSTEM, READER_SYSTEM, READER_QA_SYSTEM, CAPTURE_SYSTEM, LESSON_VERIFY_SYSTEM, TEXTBOOK_THEORY_SYSTEM, TEXTBOOK_EXERCISES_SYSTEM, TEXTBOOK_ASK_SYSTEM, CONVO_REVIEW_SYSTEM } from './prompts.js';
 import * as S from './schemas.js';
 import { topicsForLevel } from './curriculum.js';
@@ -84,16 +84,40 @@ export async function callClaude({ system, messages, model, maxTokens = 1024, ti
 
   const data = await res.json();
   if (data.stop_reason === 'refusal') throw new Error('Модель отказалась отвечать на этот запрос. Переформулируйте, пожалуйста.');
-  // Ответ упёрся в лимит токенов — JSON оборван. Один раз повторяем с удвоенным запасом.
+  // Ответ упёрся в лимит токенов и оборван. Один раз повторяем сразу с максимальным запасом
+  // (платим только за написанное, а второго повтора не будет).
   if (data.stop_reason === 'max_tokens' && retryOnTruncate && maxTokens < MAX_OUTPUT_TOKENS) {
     return callClaude({
       system, messages, model: chosenModel, tier, cache, schema,
-      maxTokens: Math.min(MAX_OUTPUT_TOKENS, maxTokens * 2),
+      maxTokens: MAX_OUTPUT_TOKENS,
       retryOnTruncate: false,
     });
   }
   const block = (data.content || []).find((b) => b.type === 'text');
-  return block ? block.text : '';
+  const text = block ? block.text : '';
+  // Обычный текст (чат, вопросы по странице) оборван и после повтора — говорим об этом прямо в ответе.
+  if (data.stop_reason === 'max_tokens' && !schema && text) return `${text}…\n\n${CUT_TEXT_NOTE}`;
+  return text;
+}
+
+export const CUT_TEXT_NOTE = '⚠️ Ответ не поместился целиком. Попросите продолжить.';
+const CUT_ERROR = 'Ответ модели оборвался и пришёл не целиком. Попробуйте ещё раз.';
+
+// Разбор JSON-ответа. Оборванный ответ по умолчанию — ошибка: иначе ученик получил бы упражнения без ключа,
+// незачтённые верные ответы или обрезанную память. Где начало полезно и само по себе (теория, страница книги,
+// переписка), передаём partialSchema: недописанный последний элемент убирается, а у результата остаётся
+// incomplete: true — экран обязан об этом сказать.
+export function parseReply(text, partialSchema = null) {
+  const out = extractJson(text);
+  if (!out.incomplete) return out;
+  if (!partialSchema) throw new Error(CUT_ERROR);
+  return dropUnfinished(out, partialSchema);
+}
+
+// Неполный ответ, в котором нет главного (ни одного раздела, абзаца, сообщения), показывать незачем.
+function requireSome(out, key) {
+  if (out.incomplete && !(out[key] || []).length) throw new Error(CUT_ERROR);
+  return out;
 }
 
 export async function testConnection() {
@@ -115,7 +139,7 @@ export async function enrichWord(input) {
     messages: [{ role: 'user', content: input }],
     maxTokens: 400,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 export async function generateDialogue(topic, level = 'A2-B1') {
@@ -125,7 +149,7 @@ export async function generateDialogue(topic, level = 'A2-B1') {
     messages: [{ role: 'user', content: `Тема: ${topic}. Уровень: ${level}.` }],
     maxTokens: 900,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 export async function checkGrammar(text) {
@@ -135,7 +159,7 @@ export async function checkGrammar(text) {
     messages: [{ role: 'user', content: text }],
     maxTokens: 500,
   });
-  return extractJson(out);
+  return parseReply(out);
 }
 
 export async function gradeSpeech(target, heard) {
@@ -145,7 +169,7 @@ export async function gradeSpeech(target, heard) {
     messages: [{ role: 'user', content: `Эталон: ${target}\nРаспозналось: ${heard}` }],
     maxTokens: 500,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 export async function generateDailyWords(knownEs = [], candidates = []) {
@@ -156,7 +180,7 @@ export async function generateDailyWords(knownEs = [], candidates = []) {
     messages: [{ role: 'user', content: `Слова, которые ученик уже знает (не повторяй их): ${known || '(пока пусто)'}${candidates.length ? `\nЧастотные кандидаты (самые частые слова испанского, которых ещё нет в словаре): ${candidates.join(', ')}` : ''}` }],
     maxTokens: 800,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 export async function generateLesson(profile, topic) {
@@ -167,7 +191,7 @@ export async function generateLesson(profile, topic) {
     messages: [{ role: 'user', content: `Профиль ученика: ${JSON.stringify(profile)}\nТема урока: ${topic}` }],
     maxTokens: 1200,
   });
-  const lesson = normalizeLesson(extractJson(text));
+  const lesson = normalizeLesson(parseReply(text));
   try {
     return applyLessonCheck(lesson, await verifyLesson(lesson));
   } catch (e) {
@@ -206,7 +230,7 @@ export async function verifyLesson(lesson) {
     messages: [{ role: 'user', content: `Тема: ${lesson.topic}\nУпражнения: ${JSON.stringify(items)}` }],
     maxTokens: 900,
   });
-  return extractJson(text);
+  return parseReply(text, S.LESSON_VERIFY); // проверенное начало списка полезно: остальные ключи остаются как были
 }
 
 // Применяет исправления проверки. Чистая функция.
@@ -237,7 +261,7 @@ export async function reviewLesson(lesson, answers) {
     messages: [{ role: 'user', content: `Тема: ${lesson.topic}\nУпражнения и ответы ученика: ${JSON.stringify(items)}` }],
     maxTokens: 900,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 // Учебник: теория урока по проверенному плану (кэшируется на устройстве — второй раз бесплатно).
@@ -249,7 +273,7 @@ export async function generateTheory(brief, profile) {
     messages: [{ role: 'user', content: `Профиль ученика: ${JSON.stringify(profile)}\n\n${brief}` }],
     maxTokens: 6000,
   });
-  return extractJson(text);
+  return requireSome(parseReply(text, S.TEXTBOOK_THEORY), 'sections');
 }
 
 // Учебник: упражнения (каждый раз новые) + независимая проверка ключей вторым преподавателем.
@@ -262,7 +286,7 @@ export async function generateTextbookExercises(step, brief, theory, profile) {
     messages: [{ role: 'user', content: `Профиль ученика: ${JSON.stringify(profile)}\n\n${brief}${recap}` }],
     maxTokens: 4000,
   });
-  const lesson = normalizeLesson({ topic: step.topic, title: step.title, ...extractJson(text) });
+  const lesson = normalizeLesson({ topic: step.topic, title: step.title, ...parseReply(text) });
   try {
     return applyLessonCheck(lesson, await verifyLesson(lesson));
   } catch (e) {
@@ -280,7 +304,7 @@ export async function askAboutLesson(brief, question, history = []) {
     messages: [{ role: 'user', content: `${brief}${prev ? `\n\nРанее в этом уроке:\n${prev}` : ''}\n\nВопрос ученика: ${question}` }],
     maxTokens: 1200,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 export async function generateCourse(profile, goal) {
@@ -291,7 +315,7 @@ export async function generateCourse(profile, goal) {
     messages: [{ role: 'user', content: `Профиль ученика: ${JSON.stringify(profile)}\nЦель: ${goal}\nГрамматические темы по уровням (Plan Curricular Института Сервантеса):\n${topicsForLevel(profile && profile.level).map((l) => `${l.level}: ${l.topics.join('; ')}`).join('\n')}` }],
     maxTokens: 1100,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 // Профиль передаётся «снимком» на всю беседу, а подсказка про голос — в последнем сообщении,
@@ -313,7 +337,7 @@ export async function generateAssignment(profile, topic) {
     messages: [{ role: 'user', content: `Профиль ученика: ${JSON.stringify(profile)}\nТема (если задана): ${topic || '(на твой выбор по слабым местам)'}` }],
     maxTokens: 400,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 export async function checkAssignment(task, answer) {
@@ -323,7 +347,7 @@ export async function checkAssignment(task, answer) {
     messages: [{ role: 'user', content: `Задание: ${task}\nОтвет ученика: ${answer}` }],
     maxTokens: 500,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 export async function extractMemory(existingNotes, userMsg, assistantMsg, knownTopics = []) {
@@ -333,7 +357,7 @@ export async function extractMemory(existingNotes, userMsg, assistantMsg, knownT
     messages: [{ role: 'user', content: `Текущие заметки: ${JSON.stringify(existingNotes || [])}\nИзвестные темы ошибок ученика: ${JSON.stringify(knownTopics)}\nУченик: ${userMsg || ''}\nПреподаватель: ${assistantMsg || ''}` }],
     maxTokens: 400,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 export const ROLEPLAY_START = '(Начни сцену своей первой репликой.)';
@@ -352,7 +376,7 @@ export async function roleplayReply(scene, history) {
     tier: 'chat',
     cache: true,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 export async function debriefRoleplay(scene, transcript) {
@@ -363,7 +387,7 @@ export async function debriefRoleplay(scene, transcript) {
     maxTokens: 1200,
     tier: 'chat',
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 // Фото страницы книги → текст, перевод, смысл, слова, грамматика.
@@ -386,7 +410,7 @@ export async function readBookPage(imageB64, knownEs, book) {
     maxTokens: 6000,
     tier: 'chat',
   });
-  return extractJson(text);
+  return requireSome(parseReply(text, S.READER), 'paragraphs');
 }
 
 export async function askAboutPage(pageText, history) {
@@ -407,7 +431,7 @@ export async function resolveHeardWord(raw, context = '') {
     messages: [{ role: 'user', content: `Записал так: ${raw}${context ? `\nГде услышал: ${context}` : ''}` }],
     maxTokens: 700,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 // Короткая история из знакомых слов + 2–3 новых (понятное чтение).
@@ -419,7 +443,7 @@ export async function generateStory({ level, known = [], fresh = [], topic = '' 
     messages: [{ role: 'user', content: `Уровень: ${level}\nЗнакомые слова: ${known.slice(0, 300).join(', ') || '(почти нет — пиши очень просто)'}\nНовые слова для истории: ${fresh.join(', ')}${topic ? `\nТема: ${topic}` : ''}` }],
     maxTokens: 2000,
   });
-  return extractJson(text);
+  return parseReply(text);
 }
 
 // Скриншоты переписки → разбор сообщений ученика. images — массив base64 JPEG по порядку.
@@ -444,5 +468,5 @@ export async function reviewConversation(images, note = '') {
     maxTokens: 6000,
     tier: 'chat',
   });
-  return extractJson(text);
+  return requireSome(parseReply(text, S.CONVO_REVIEW), 'messages');
 }

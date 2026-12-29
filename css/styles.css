@@ -884,6 +884,7 @@ button.hub-tile { margin: 0; text-align: left; font-weight: 400; align-items: fl
 .tb-example { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin: 8px 0;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); }
 .tb-example .tb-es { font-size: 1.0625rem; }
+.cut-note { color: var(--warn); margin: 8px 0; }
 .tb-note { color: var(--sea); font-size: 0.875rem; margin-top: 4px; }
 .tb-say { flex: none; width: 34px; height: 34px; padding: 0; margin: 0; display: grid; place-items: center;
   background: var(--sea-soft); color: var(--sea); border: 0; border-radius: 50%; }
