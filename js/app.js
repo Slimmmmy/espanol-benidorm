@@ -117,6 +117,23 @@ function renderTopbar(activeId) {
   if (b) b.onclick = (e) => { e.preventDefault(); if (history.length > 1) history.back(); else location.hash = '#today'; };
 }
 
+// У каждого раздела свой контейнер. Экраны рисуются асинхронно: если уйти, не дождавшись, опоздавший раздел
+// дорисует себя в своём (уже снятом со страницы) контейнере, а не поверх открытого.
+const screens = new Map();
+function swapScreen(id) {
+  const old = document.getElementById('screen');
+  if (!screens.size && !old.dataset.screen) screens.set(id, old);
+  let next = screens.get(id);
+  if (!next) {
+    next = document.createElement('main');
+    next.id = 'screen';
+    screens.set(id, next);
+  }
+  old.innerHTML = '';
+  if (next !== old) old.replaceWith(next);
+  return next;
+}
+
 async function renderRoute() {
   if (features.length === 0) return;
   closeSheet();
@@ -125,8 +142,7 @@ async function renderRoute() {
   if (tabOf(feature.id) === 'mentor') store.set('mentorView', feature.id);
   renderNav(feature.id);
   renderTopbar(feature.id);
-  const screen = document.getElementById('screen');
-  screen.innerHTML = '';
+  const screen = swapScreen(feature.id);
   screen.dataset.es = ES_NAMES[feature.id] || '';
   screen.dataset.screen = feature.id;
   document.title = `${feature.title} · Español`;

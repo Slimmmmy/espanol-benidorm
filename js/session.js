@@ -136,7 +136,7 @@ async function refreshBar() {
   const last = s.idx >= s.steps.length - 1;
   slot.innerHTML = `<div class="session-bar${st.done ? ' done' : ''}" role="status">
     <div class="sb-dots" aria-hidden="true">${s.steps.map((x, i) => `<span class="${i < s.idx ? 'past' : i === s.idx ? 'cur' : ''}"></span>`).join('')}</div>
-    <a class="sb-text" href="${e(step.hash)}"><span class="sb-step">Занятие · шаг ${s.idx + 1} из ${s.steps.length}</span>
+    <a class="sb-text" href="${e(step.hash)}"><span class="sb-step">Шаг ${s.idx + 1} из ${s.steps.length}</span>
       <b>${e(step.title)}</b>${st.progress ? ` <span class="sb-prog">${e(st.progress)}</span>` : ''}${!onStep ? ' <span class="sb-prog">— вернуться</span>' : ''}</a>
     <button type="button" class="sb-next${st.done ? '' : ' ghost'}">${st.done ? 'Дальше' : (last ? 'Итог' : 'Пропустить')}${icon('arrow', 'ic ic-sm')}</button>
   </div>`;
