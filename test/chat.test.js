@@ -1,4 +1,4 @@
-// Отправка скриншотов переписки: настоящий js/chat.js целиком, подменены только браузер и сеть.
+// Отправка сообщений и скриншотов наставнику: настоящий js/chat.js целиком, подменены только браузер и сеть.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -138,4 +138,42 @@ test('разбор получен, но журнал ошибок не запи�
   assert.equal(history().length, 2);
   assert.doesNotMatch(chat.$('#chat-shots').innerHTML, /cv-thumb/);
   assert.match(chat.$('#chat-log').innerHTML, /cv-card/);
+});
+
+// ── Обычные сообщения ───────────────────────────────
+const says = (text) => () => ({ ok: true, status: 200, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] }) });
+
+test('обычное сообщение: при ошибке текст возвращается, повтор не дублирует реплику', async () => {
+  const chat = await openChat();
+  chat.$('#chat-input').value = 'чем ser отличается от estar?';
+  answer = offline;
+  await chat.send();
+  assert.equal(chat.$('#chat-input').value, 'чем ser отличается от estar?');
+  assert.match(chat.$('#chat-log').innerHTML, /Нет сети/);
+  assert.deepEqual(history(), []);
+
+  answer = says('Смотри.');
+  await chat.send();
+  assert.deepEqual(history().map((m) => m.content), ['чем ser отличается от estar?', 'Смотри.']);
+  assert.equal(chat.$('#chat-input').value, '');
+  await until(() => sent.length === 3); // фоновое обновление памяти — чтобы не попало в следующий тест
+});
+
+test('обычное сообщение: ошибка, пока открыт другой раздел', async () => {
+  const chat = await openChat();
+  chat.$('#chat-input').value = 'hola';
+  let fail;
+  answer = () => new Promise((_, reject) => { fail = () => reject(new TypeError('Failed to fetch')); });
+  const sending = chat.send();
+  await until(() => fail);
+  const back = await openChat();
+  assert.match(back.$('#chat-log').innerHTML, /hola.*chat-typing/s);
+  chat.close();
+  fail();
+  await sending;
+  const again = await openChat();
+  assert.equal(again.$('#chat-input').value, 'hola');
+  answer = says('¡Hola!');
+  await again.send();
+  assert.equal(history().length, 2);
 });
