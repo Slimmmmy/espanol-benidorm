@@ -5,7 +5,8 @@ import { getSetting, setSetting } from './db.js';
 import { roleplayReply, debriefRoleplay } from './claude.js';
 import { recognizeOnce, canRecognize } from './asr.js';
 import { speak, speakAndWait, stopSpeaking } from './tts.js';
-import { escapeHtml } from './util.js';
+import { escapeHtml, normalizeText } from './util.js';
+import { diffWords } from './exercises.js';
 import { enableWordPick, saveWord } from './wordpick.js';
 import { logMistakes } from './mistakes.js';
 import { recordActivity } from './activity.js';
@@ -26,6 +27,27 @@ export const SCENES = [
   { id: 'tram', voice: 'f', icon: '🚋', title: 'Трамвай до Альтеа', role: 'кассирша на станции TRAM', setting: 'станция Benidorm Intermodal', goal: 'Купить билет до Altea туда-обратно, узнать время отправления и с какой платформы' },
 ];
 
+// Сценка дня: сначала те, что ещё не играл, потом самая давняя. Чистая функция.
+export function dailyScene(results) {
+  const last = {};
+  for (const r of results || []) last[r.scene] = Math.max(last[r.scene] || 0, r.date || 0);
+  return [...SCENES].sort((a, b) => (last[a.id] || 0) - (last[b.id] || 0))[0];
+}
+
+// Что взять во вторую попытку: до трёх исправленных фраз из разбора. Чистая функция.
+export function retryTargets(corrections) {
+  return [...new Set((corrections || []).map((c) => String((c && c.right) || '').trim()).filter((t) => t && t.length <= 120))].slice(0, 3);
+}
+
+// Прозвучала ли фраза: ученик сказал большую часть её слов. Чистая функция.
+export function targetUsed(target, lines) {
+  return (lines || []).some((l) => { const d = diffWords(target, l); return d.total > 0 && d.correct / d.total >= 0.7; });
+}
+
+export const countWords = (lines) => (lines || []).reduce((n, l) => n + normalizeText(l).split(' ').filter(Boolean).length, 0);
+
+let first = null; // итог первой попытки { score, words }, если идёт вторая
+let result = null; // показанный разбор: возвращаем его, если ученик ушёл и вернулся
 let scene = null;
 let history = []; // [{ role, content(сырые реплики для API), es, ru, hint }]
 let busy = false;
@@ -68,7 +90,7 @@ async function aiTurn(container) {
   const r = await roleplayReply(scene, history.map((m) => ({ role: m.role, content: m.content })));
   const msg = { role: 'assistant', content: JSON.stringify(r), es: r.es || '', ru: r.ru || '', hint: r.hint || '' };
   history.push(msg);
-  if (!handsFree && (await getSetting('rpAutoSpeak')) !== false) speak(msg.es, 'es-ES', { gender: scene.voice });
+  if ((!handsFree || r.end) && (await getSetting('rpAutoSpeak')) !== false) speak(msg.es, 'es-ES', { gender: scene.voice });
   if (r.end) finished = true;
 }
 
@@ -94,7 +116,7 @@ async function handsFreeLoop(container) {
         heard = await recognizeOnce('es-ES');
       } catch (err) {
         misses++;
-        if (misses >= 2) { setHandsFree(container, false); setStatus(container, 'Не расслышал. Режим «без рук» на паузе — нажмите его снова, когда будете готовы.'); break; }
+        if (misses >= 2) { setHandsFree(container, false); setStatus(container, `${err.message} Режим «без рук» на паузе: нажмите его снова или напишите ответ.`); break; }
         continue;
       }
       misses = 0;
@@ -128,13 +150,14 @@ async function send(container, text, voice = false) {
     await aiTurn(container);
     if (!container.querySelector('#rp-log')) return;
     renderLog(container);
-    if (finished) showFinish(container);
   } catch (err) {
     history.pop();
     if (container.querySelector('#rp-log')) { renderLog(container); setStatus(container, err.message); }
   } finally {
     busy = false;
   }
+  // Персонаж попрощался — разбор приходит сам: раньше сцена на этом обрывалась без результата.
+  if (finished && !result) await debrief(container);
 }
 
 function showFinish(container) {
@@ -151,19 +174,25 @@ async function debrief(container) {
   showFinish(container);
   setStatus(container, 'Разбираю, как ты справился…');
   try {
-    const transcript = history.map((m) => (m.role === 'user' ? `Ученик: ${m.content}` : `${scene.role}: ${m.es}`)).join('\n');
+    const transcript = history.map((m) => (m.role === 'user' ? `Ученик${m.voice ? ' (голос)' : ''}: ${m.content}` : `${scene.role}: ${m.es}`)).join('\n');
     const r = await debriefRoleplay(scene, transcript);
     const corrections = Array.isArray(r.corrections) ? r.corrections : [];
     await logMistakes(corrections.map((c) => ({ wrong: c.wrong, right: c.right, topic: c.topic })), 'roleplay');
     const results = await getResults();
-    results.push({ scene: scene.id, date: Date.now(), score: Number(r.score) || 0 });
+    const said = userLines.map((m) => m.content);
+    const words = countWords(said);
+    results.push({ scene: scene.id, date: Date.now(), score: Number(r.score) || 0, words, attempt: first ? 2 : 1 });
     await setSetting('roleplayHistory', results.slice(-100));
     await recordActivity('roleplay');
     await recordStudyDay();
     autoSync();
+    result = {
+      r, corrections, words, before: first,
+      used: (scene.targets || []).map((t) => ({ t, ok: targetUsed(t, said) })),
+    };
     if (!container.querySelector('#rp-debrief')) return;
     setStatus(container, '');
-    renderDebrief(container, r, corrections);
+    renderDebrief(container);
   } catch (err) {
     finished = false;
     ['#rp-bar', '#rp-end'].forEach((sel) => { const el = container.querySelector(sel); if (el) el.classList.remove('hidden'); });
@@ -173,12 +202,16 @@ async function debrief(container) {
   }
 }
 
-function renderDebrief(container, r, corrections) {
+function renderDebrief(container) {
+  const { r, corrections, words: said, before, used } = result;
+  const targets = retryTargets(corrections);
   const e = escapeHtml;
   const words = Array.isArray(r.newWords) ? r.newWords : [];
   const box = container.querySelector('#rp-debrief');
   box.innerHTML = `<div class="study-card">
     <div class="rp-score">${r.goalReached ? '🎯 Цель достигнута' : '🎯 Цель пока не достигнута'} · ${e(r.score)}/10</div>
+    ${before ? `<div class="gr-ok">Первая попытка: ${before.score}/10, слов: ${before.words}. Вторая: ${Number(r.score) || 0}/10, слов: ${said}.</div>` : ''}
+    ${used.length ? `<ul class="tb-list">${used.map((u) => `<li>${u.ok ? '✅' : '▫️'} <span lang="es">${e(u.t)}</span></li>`).join('')}</ul>` : ''}
     <div class="word-ex">${e(r.summary || '')}</div>
     ${corrections.length ? `<h2>Исправления</h2>${corrections.map((c) => `
       <div class="lesson-ex"><div class="gr-bad">✏️ ${e(c.wrong)}</div>
@@ -187,7 +220,8 @@ function renderDebrief(container, r, corrections) {
       <div class="rp-word"><span><b>${e(w.es)}</b> — ${e(w.ru)}</span>
       <span><button class="mini" data-wsay="${i}" aria-label="Озвучить">${icon('sound', 'ic ic-sm')}</button><button class="mini" data-wadd="${i}" aria-label="Добавить в словарь">＋</button></span></div>`).join('')}` : ''}
     ${r.tip ? `<div class="word-local">💡 ${e(r.tip)}</div>` : ''}
-    <button id="rp-again">Сыграть ещё раз</button>
+    ${before ? '<button id="rp-again" class="ghost">Сыграть с начала</button>' : `<button id="rp-again" class="big">${icon('mic', 'ic ic-sm')} Вторая попытка</button>
+    <p class="muted">Та же сцена, пока разбор свежий. ${targets.length ? 'Постарайтесь сказать исправленные фразы.' : 'Постарайтесь говорить длиннее.'}</p>`}
     <button id="rp-list" class="ghost">Другие сценки</button>
   </div>`;
   box.querySelectorAll('[data-wsay]').forEach((b) => { b.onclick = () => speak(words[Number(b.dataset.wsay)].es); });
@@ -200,8 +234,8 @@ function renderDebrief(container, r, corrections) {
       } catch (err) { b.disabled = false; }
     };
   });
-  box.querySelector('#rp-again').onclick = () => startScene(container, scene.id);
-  box.querySelector('#rp-list').onclick = () => { scene = null; render(container); };
+  box.querySelector('#rp-again').onclick = () => startScene(container, scene.id, before ? {} : { handsFree: canRecognize(), targets, first: { score: Number(r.score) || 0, words: said } });
+  box.querySelector('#rp-list').onclick = () => { scene = null; result = null; render(container); };
 }
 
 // Разметка экрана сцены и обработчики (без запроса к ИИ).
@@ -210,7 +244,8 @@ function mountScene(container) {
   container.innerHTML = `
     <h1>${e(scene.icon)} ${e(scene.title)}</h1>
     <div class="study-card"><div class="word-ex">🎯 <b>Твоя цель:</b> ${e(scene.goal)}</div>
-      <div class="muted">Говори или пиши по-испански. Нажми на слово — перевод. Ошибки разберём в конце.</div></div>
+      <div class="muted">Говори или пиши по-испански. Нажми на слово — перевод. Ошибки разберём в конце.</div>
+      ${(scene.targets || []).length ? `<div class="word-local"><b>Вторая попытка — скажите это:</b><ul class="tb-list">${scene.targets.map((t) => `<li lang="es">${e(t)}</li>`).join('')}</ul></div>` : ''}</div>
     <div id="rp-log" class="chat-log"></div>
     <p id="rp-status" class="status"></p>
     <div id="rp-bar" class="chat-bar">
@@ -244,9 +279,11 @@ function mountScene(container) {
   if (hf) hf.onclick = () => setHandsFree(container, !handsFree);
 }
 
-async function startScene(container, id) {
-  handsFree = false;
-  scene = SCENES.find((s) => s.id === id);
+async function startScene(container, id, opts = {}) {
+  handsFree = !!opts.handsFree;
+  first = opts.first || null;
+  result = null;
+  scene = { ...SCENES.find((s) => s.id === id), targets: opts.targets || [] };
   history = [];
   finished = false;
   mountScene(container);
@@ -259,6 +296,7 @@ async function startScene(container, id) {
   } finally {
     busy = false;
   }
+  if (handsFree && history.length) handsFreeLoop(container);
 }
 
 async function render(container) {
@@ -268,14 +306,23 @@ async function render(container) {
     mountScene(container);
     renderLog(container);
     if (finished) showFinish(container);
+    if (result) { setStatus(container, ''); renderDebrief(container); }
     return;
   }
   const results = await getResults();
   const best = {};
   for (const r of results) best[r.scene] = Math.max(best[r.scene] || 0, r.score || 0);
   const e = escapeHtml;
+  const today = dailyScene(results);
   container.innerHTML = `
     <h1>Сценки</h1>
+    <section class="study-card">
+      <div class="muted">Разговор дня · 5–7 минут</div>
+      <h2>${e(today.icon)} ${e(today.title)}</h2>
+      <div class="word-ex">🎯 ${e(today.goal)}</div>
+      <button id="rp-today" class="big">${icon('mic', 'ic ic-sm')} ${canRecognize() ? 'Начать голосом' : 'Начать'}</button>
+      <div class="muted">Поговорили → разбор → вторая попытка той же сцены.</div>
+    </section>
     <p class="muted">Живой разговор в роли: ИИ играет местного жителя, ты добиваешься цели. В конце — оценка, исправления и полезные слова.</p>
     <div class="rp-grid">${SCENES.map((s) => `
       <button class="rp-scene" data-scene="${e(s.id)}">
@@ -283,6 +330,7 @@ async function render(container) {
         <span class="rp-title">${e(s.title)}</span>
         <span class="muted rp-best">${best[s.id] ? `лучший результат: ${best[s.id]}/10` : 'ещё не играл'}</span>
       </button>`).join('')}</div>`;
+  container.querySelector('#rp-today').onclick = () => startScene(container, today.id, { handsFree: canRecognize() });
   container.querySelectorAll('[data-scene]').forEach((b) => { b.onclick = () => startScene(container, b.dataset.scene); });
 }
 

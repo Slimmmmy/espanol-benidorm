@@ -1,4 +1,4 @@
-// «Занятие на 15 минут»: приложение само собирает маршрут — повторение, новые слова, одна живая практика, итог.
+// «Занятие на 15 минут»: приложение само собирает маршрут — повторение, новые слова, разговор в две попытки, итог.
 // Шаги — обычные экраны приложения; сверху идёт полоска занятия с прогрессом и кнопкой «Дальше».
 import { registerFeature, onRoute } from './app.js';
 import { getActivity } from './activity.js';
@@ -14,16 +14,19 @@ import { icon } from './icons.js';
 export const SESSION_MINUTES = 15;
 export const REVIEW_TARGET = 20;
 
-// Живая практика чередуется по дням, чтобы занятие не было одинаковым.
-const PRACTICE_ROTATION = [
-  { hash: '#roleplay', title: 'Сценка', hint: 'разговор в роли', kinds: ['roleplay'], minutes: 6 },
+// Разговор — в каждом занятии: две попытки одной сцены (после первой — разбор).
+export const TALK_ATTEMPTS = 2;
+const TALK = { id: 'practice', title: 'Разговор', hint: 'сценка голосом, две попытки', hash: '#roleplay', kinds: ['roleplay'], target: TALK_ATTEMPTS, minutes: 7 };
+
+// Чтение, аудио и урок чередуются по дням: это добавка в итоге занятия, если есть ещё время.
+const EXTRA_ROTATION = [
   { hash: '#listening', title: 'Аудио', hint: 'диалог на слух', kinds: ['listening', 'dictation'], minutes: 5 },
   { hash: '#stories', title: 'История', hint: 'рассказ из ваших слов', kinds: ['story'], minutes: 5 },
   { hash: '#reader', title: 'Книга', hint: 'одна страница', kinds: ['reading'], minutes: 6 },
 ];
 
 // План занятия. Чистая функция: на вход — состояние дня, на выход — шаги.
-export function planSession({ queueLeft = 0, dailyAdded = 0, dailyTotal = 5, nextUnit = '', dayNum = 0 } = {}) {
+export function planSession({ queueLeft = 0, dailyAdded = 0, dailyTotal = 5 } = {}) {
   const steps = [];
   if (queueLeft > 0) {
     const n = Math.min(queueLeft, REVIEW_TARGET);
@@ -32,12 +35,15 @@ export function planSession({ queueLeft = 0, dailyAdded = 0, dailyTotal = 5, nex
   if (dailyTotal > 0 && dailyAdded < dailyTotal) {
     steps.push({ id: 'words', title: 'Новые слова', hint: 'слова дня', hash: '#daily', minutes: 3 });
   }
-  const options = [...PRACTICE_ROTATION];
-  if (nextUnit) options.push({ hash: '#teacher', title: 'Урок учебника', hint: nextUnit, kinds: ['lesson'], minutes: 10 });
-  const p = options[((dayNum % options.length) + options.length) % options.length];
-  steps.push({ id: 'practice', title: p.title, hint: p.hint, hash: p.hash, kinds: p.kinds, minutes: p.minutes });
+  steps.push({ ...TALK });
   steps.push({ id: 'summary', title: 'Итог', hint: 'что сделано сегодня', hash: '#session', minutes: 1 });
   return steps;
+}
+
+// Чем продолжить после занятия: через день — урок учебника, между ними аудио, история и книга.
+export function extraPractice({ nextUnit = '', dayNum = 0 } = {}) {
+  if (nextUnit && dayNum % 2 === 0) return { hash: '#teacher', title: 'Урок учебника', hint: nextUnit, kinds: ['lesson'], minutes: 10 };
+  return EXTRA_ROTATION[Math.floor(dayNum / 2) % EXTRA_ROTATION.length];
 }
 
 export function cardsWord(n) {
@@ -59,8 +65,10 @@ export function stepStatus(step, base = {}, now = {}) {
     case 'words':
       return { done: (now.dailyTotal || 0) > 0 && (now.dailyAdded || 0) >= now.dailyTotal, progress: `${now.dailyAdded || 0}/${now.dailyTotal || 5}` };
     case 'practice': {
-      const done = (step.kinds || []).some((k) => (act[k] || 0) > was(k));
-      return { done, progress: done ? 'готово' : '' };
+      const target = step.target || 1;
+      const n = (step.kinds || []).reduce((sum, k) => sum + Math.max(0, (act[k] || 0) - was(k)), 0);
+      const done = n >= target;
+      return { done, partial: n > 0, progress: target > 1 ? `${Math.min(n, target)}/${target}` : (done ? 'готово' : '') };
     }
     default:
       return { done: false, progress: '' };
@@ -94,8 +102,7 @@ async function dayState() {
 
 export async function startSession() {
   const st = await dayState();
-  const dayNum = Math.floor(Date.now() / 86400000);
-  const steps = planSession({ ...st, dayNum });
+  const steps = planSession(st);
   const s = { day: dayKey(Date.now()), steps, base: { ...st.activity }, idx: 0, startedAt: Date.now() };
   saveSession(s);
   location.hash = steps[0].hash;
@@ -149,7 +156,7 @@ async function render(container) {
   const s = loadSession();
   const st = await dayState();
   if (!s) {
-    const steps = planSession({ ...st, dayNum: Math.floor(Date.now() / 86400000) });
+    const steps = planSession(st);
     container.innerHTML = `
       <h1>Занятие на ${SESSION_MINUTES} минут</h1>
       <p class="lead">Приложение само ведёт по шагам — ничего выбирать не нужно.</p>
@@ -163,8 +170,9 @@ async function render(container) {
   const d = (k) => Math.max(0, (act[k] || 0) - (s.base[k] || 0));
   const rows = s.steps.filter((x) => x.id !== 'summary').map((x) => {
     const r = stepStatus(x, s.base, st);
-    return `<li class="${r.done ? 'done' : ''}"><span class="goal-check">${r.done ? icon('check') : ''}</span><span><b>${e(x.title)}</b> <span class="muted">${e(r.done ? 'сделано' : 'пропущено')}</span></span></li>`;
+    return `<li class="${r.done ? 'done' : ''}"><span class="goal-check">${r.done ? icon('check') : ''}</span><span><b>${e(x.title)}</b> <span class="muted">${e(r.done ? 'сделано' : r.partial ? `сделано ${r.progress}` : 'пропущено')}</span></span></li>`;
   }).join('');
+  const extra = extraPractice({ nextUnit: st.nextUnit, dayNum: Math.floor(Date.now() / 86400000) });
   container.innerHTML = `
     <h1>Итог занятия</h1>
     <section class="summary-card">
@@ -177,7 +185,9 @@ async function render(container) {
       </div>
       <ul class="summary-steps">${rows}</ul>
     </section>
-    <button id="ses-finish" class="big">Завершить</button>`;
+    <button id="ses-finish" class="big">Завершить</button>
+    <button id="ses-extra" class="ghost wide">Есть ещё время: ${e(extra.title)} · ~${extra.minutes} мин</button>`;
+  container.querySelector('#ses-extra').onclick = () => { saveSession(null); location.hash = extra.hash; };
   container.querySelector('#ses-finish').onclick = () => {
     saveSession(null);
     location.hash = '#today';

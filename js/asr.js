@@ -234,7 +234,10 @@ function audioCtx() {
   return ctx;
 }
 
-async function recordUtterance({ title } = {}) {
+// Свободная речь (сценка, чат): ученик подбирает слова, поэтому пауза в секунду — ещё не конец фразы.
+export const FREE_SPEECH = { silenceMs: 2200, noSpeechMs: 10000, maxMs: 40000 };
+
+async function recordUtterance({ title, expected = '' } = {}) {
   setAudioSession('play-and-record');
   let stream;
   try {
@@ -248,7 +251,7 @@ async function recordUtterance({ title } = {}) {
   const src = ac.createMediaStreamSource(stream);
   const proc = ac.createScriptProcessor(4096, 1, 1);
   const chunks = [];
-  const vad = createVad();
+  const vad = createVad(expected ? {} : FREE_SPEECH);
   const p = showPanel(title || 'Слушаю…', 'Говорите по-испански — остановлюсь сам после паузы');
   if (p) p.querySelector('.asr-meter').classList.remove('hidden');
   return new Promise((resolve, reject) => {
@@ -304,7 +307,7 @@ async function googleRecognize(lang, opts = {}) {
       try { body = await res.json(); } catch (e) { /* пусто */ }
       return { res, body };
     };
-    let { res, body } = await call('latest_short');
+    let { res, body } = await call(opts.expected ? 'latest_short' : 'latest_long');
     if (res.status === 400 && /model/i.test(JSON.stringify(body || ''))) ({ res, body } = await call(''));
     if (!res.ok) {
       const msg = googleSttError(res.status, body);

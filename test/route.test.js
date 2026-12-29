@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TABS, tabOf, backTarget } from '../js/app.js';
-import { planSession, stepStatus, cardsWord, totalMinutes } from '../js/session.js';
+import { planSession, extraPractice, stepStatus, cardsWord, totalMinutes } from '../js/session.js';
 
 test('5 вкладок, каждый экран принадлежит вкладке', () => {
   assert.equal(TABS.length, 5);
@@ -21,28 +21,33 @@ test('backTarget: вложенные экраны ведут к своей вк�
 });
 
 test('planSession: повторение, слова, практика, итог', () => {
-  const steps = planSession({ queueLeft: 35, dailyAdded: 1, dailyTotal: 5, dayNum: 0 });
+  const steps = planSession({ queueLeft: 35, dailyAdded: 1, dailyTotal: 5 });
   assert.deepEqual(steps.map((s) => s.id), ['review', 'words', 'practice', 'summary']);
   assert.equal(steps[0].target, 20);
   assert.equal(steps[2].hash, '#roleplay');
   assert.ok(totalMinutes(steps) >= 10 && totalMinutes(steps) <= 20);
 });
 
-test('planSession: пропускает сделанное и чередует практику', () => {
-  const steps = planSession({ queueLeft: 0, dailyAdded: 5, dailyTotal: 5, dayNum: 1 });
+test('planSession: разговор есть каждый день, сделанное пропускается', () => {
+  const steps = planSession({ queueLeft: 0, dailyAdded: 5, dailyTotal: 5 });
   assert.deepEqual(steps.map((s) => s.id), ['practice', 'summary']);
-  assert.equal(steps[0].hash, '#listening');
-  const withCourse = planSession({ dayNum: 4, nextUnit: 'ser y estar' });
-  assert.equal(withCourse.find((s) => s.id === 'practice').hash, '#teacher');
+  assert.equal(steps[0].hash, '#roleplay');
+});
+
+test('extraPractice: через день урок, между ними аудио, история и книга', () => {
+  const at = (dayNum) => extraPractice({ dayNum, nextUnit: 'ser y estar' }).hash;
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(at), ['#teacher', '#listening', '#teacher', '#stories', '#teacher', '#reader']);
+  assert.notEqual(extraPractice({ dayNum: 0 }).hash, '#teacher');
 });
 
 test('stepStatus считает от начала занятия', () => {
-  const [review, , practice] = planSession({ queueLeft: 8, dailyAdded: 0, dailyTotal: 5, dayNum: 0 });
+  const [review, , practice] = planSession({ queueLeft: 8, dailyAdded: 0, dailyTotal: 5 });
   const base = { review: 10, roleplay: 1 };
   assert.deepEqual(stepStatus(review, base, { activity: { review: 14 }, queueLeft: 4 }), { done: false, progress: '4/8' });
   assert.equal(stepStatus(review, base, { activity: { review: 18 }, queueLeft: 0 }).done, true);
   assert.equal(stepStatus(practice, base, { activity: { roleplay: 1 } }).done, false);
-  assert.equal(stepStatus(practice, base, { activity: { roleplay: 2 } }).done, true);
+  assert.deepEqual(stepStatus(practice, base, { activity: { roleplay: 2 } }), { done: false, partial: true, progress: '1/2' });
+  assert.equal(stepStatus(practice, base, { activity: { roleplay: 3 } }).done, true);
 });
 
 test('cardsWord', () => {

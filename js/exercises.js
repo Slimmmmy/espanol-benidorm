@@ -57,6 +57,12 @@ export function makeCloze(example, es) {
 const GENDERS = new Set(['el', 'la']);
 export const nounGender = (w) => (w && !w.kind && GENDERS.has(String(w.gender || '').trim().toLowerCase()) ? String(w.gender).trim().toLowerCase() : '');
 
+// Род по артиклю в самом слове: «la acera» → la. Фразы («la verdad es que») не трогаем.
+export function genderFromArticle(es) {
+  const m = /^(el|la)\s+\S+$/i.exec(String(es || '').trim());
+  return m ? m[1].toLowerCase() : '';
+}
+
 // Существительное без артикля (для вопроса «el или la?»), с сохранением ударений.
 export function bareNoun(es) {
   return String(es || '').trim().replace(/^(el|la|los|las|un|una)\s+/i, '');
@@ -90,10 +96,37 @@ export function pickCardType(word, caps = {}, mode = 'mixed', rnd = Math.random)
 // Оценка введённого/сказанного ответа: 'ok' | 'close' | 'wrong'.
 export function checkAnswer(expected, got) {
   if (!normalizeText(got)) return 'wrong';
-  const score = Math.max(similarity(expected, got), similarity(stripArticle(expected), stripArticle(got)));
-  if (score >= 0.85) return 'ok';
+  const want = stripArticle(expected);
+  const said = stripArticle(got);
+  const score = Math.max(similarity(expected, got), similarity(want, said));
+  // Опечатка внутри слова прощается, но другое окончание — это другой род, лицо или число (hermano / hermana).
+  const sameEnding = want.includes(' ') || want.slice(-2) === said.slice(-2);
+  if (score >= 0.85) return sameEnding ? 'ok' : 'close';
   if (score >= 0.6) return 'close';
   return 'wrong';
+}
+
+// Форма слова в пропуске: засчитывается только точная (comemos ≠ comimos), похожая — «почти».
+export function checkExact(expected, got) {
+  const said = normalizeText(got);
+  if (!said) return 'wrong';
+  if (said === normalizeText(expected)) return 'ok';
+  return similarity(expected, got) >= 0.6 ? 'close' : 'wrong';
+}
+
+// «Исправьте фразу»: сравниваем пословно. Ошибка обычно в одном слове, поэтому общая похожесть строк
+// здесь не годится: сама ошибочная фраза похожа на правильную на 90% и засчитывалась бы как верная.
+export function checkFix(card, got) {
+  const said = normalizeText(got);
+  if (!said) return 'wrong';
+  const variants = String(card.es || '').split(/\s+\/\s+/);
+  if (variants.some((v) => normalizeText(v) === said)) return 'ok';
+  if (normalizeText(card.wrong) === said) return 'wrong';
+  const near = variants.some((v) => {
+    const { correct, total } = diffWords(v, got);
+    return total > 0 && total - correct <= 1 && Math.abs(said.split(' ').length - total) <= 1;
+  });
+  return near ? 'close' : 'wrong';
 }
 
 // Ответ на «Напиши по-испански» для существительного: без верного артикля — «почти».

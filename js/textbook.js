@@ -430,12 +430,16 @@ export const isPassed = (rec) => !!(rec && rec.passed);
 const START_OF = { 'A0-A1': 'l1', 'A2-B1': 'l14', 'B2+': 'l25' };
 export const startFor = (level) => START_OF[level] || 'l1';
 
+// Две неудачные попытки — урок не держит на месте: идём дальше, а к нему вернёмся в конце.
+export const MAX_TRIES = 2;
+export const isDeferred = (rec) => !!rec && !rec.passed && (rec.tries || 0) >= MAX_TRIES;
+
 // Следующий шаг: первый непройденный с точки старта, потом — первый непройденный вообще.
 export function nextStep(progress, level) {
   const done = (progress && progress.done) || {};
   const startId = (progress && progress.start) || startFor(level);
   const from = Math.max(0, STEPS.findIndex((s) => s.id === startId));
-  return STEPS.slice(from).find((s) => !isPassed(done[s.id]))
+  return STEPS.slice(from).find((s) => !isPassed(done[s.id]) && !isDeferred(done[s.id]))
     || STEPS.find((s) => !isPassed(done[s.id]))
     || null;
 }
