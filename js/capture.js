@@ -1,6 +1,7 @@
 // Быстрая запись услышанного слова: кнопка «＋ слово» на любом экране.
 // Запись сохраняется мгновенно во «Входящие», ИИ разбирается в фоне: уверен — сам кладёт слово в словарь
 // (с «Отменить» и «Не то?»), сомневается — предлагает 2–3 варианта. Без сети — разберёт позже.
+import { onRoute } from './app.js';
 import { getSetting, setSetting, deleteWord } from './db.js';
 import { resolveHeardWord } from './claude.js';
 import { saveWordWithId } from './wordpick.js';
@@ -11,7 +12,6 @@ import { escapeHtml } from './util.js';
 import { autoSync } from './sync.js';
 
 const MAX_ITEMS = 50;
-const HIDE_ON = new Set(['chat', 'roleplay']); // там своё поле ввода внизу экрана
 const DONE = new Set(['added', 'exists', 'empty', 'dismissed']);
 
 // ── Чистые функции ───────────────────────────────────
@@ -157,8 +157,6 @@ async function renderList() {
 async function refreshFab() {
   const fab = el('cap-fab');
   if (!fab) return;
-  const screen = (location.hash.slice(1) || 'today');
-  fab.classList.toggle('hidden', HIDE_ON.has(screen) || sheetOpen);
   fab.classList.toggle('cap-alert', needsChoice(await getInbox()) > 0);
 }
 
@@ -233,7 +231,7 @@ async function onAction(ev) {
 export function initCapture() {
   if (el('cap-fab')) return;
   document.body.insertAdjacentHTML('beforeend', `
-    <button id="cap-fab" aria-label="Быстро записать слово">${icon('plus', 'ic')}<span>слово</span></button>
+    <button type="button" id="cap-fab" aria-label="Быстро записать слово">${icon('plus', 'ic')}</button>
     <div id="cap-toast" role="status"></div>
     <div id="cap-sheet">
       <div class="cap-panel">
@@ -244,12 +242,17 @@ export function initCapture() {
           <input id="cap-input" type="text" placeholder="как услышали…" autocomplete="off" autocapitalize="off" enterkeyhint="done">
           <button id="cap-add">Записать</button>
         </div>
-        <input id="cap-ctx" type="text" placeholder="где услышали (необязательно): бар, рынок, сосед…" autocomplete="off">
+        <input id="cap-ctx" type="text" placeholder="где услышали: бар, рынок…" autocomplete="off">
         <p id="cap-status" class="status"></p>
         <div id="cap-list"></div>
       </div>
     </div>`);
-  el('cap-fab').onclick = openSheet;
+  const fab = el('cap-fab');
+  fab.onclick = openSheet;
+  // Место кнопки — верхняя панель рядом с профилем: там она ничего не закрывает. Панель перерисовывается с каждым разделом.
+  const place = () => { const p = document.querySelector('#topbar .profile-btn'); if (p) p.before(fab); };
+  onRoute(place);
+  place();
   el('cap-close').onclick = closeSheet;
   el('cap-sheet').addEventListener('click', (e) => { if (e.target.id === 'cap-sheet') closeSheet(); });
   el('cap-add').onclick = () => submit();
@@ -285,7 +288,11 @@ export function initCapture() {
       submit(cap.text);
     }
   };
-  window.addEventListener('hashchange', () => { handleHash(); refreshFab(); });
+  window.addEventListener('hashchange', () => {
+    if (sheetOpen) closeSheet(); // панель не должна оставаться поверх другого раздела
+    handleHash();
+    refreshFab();
+  });
   window.addEventListener('online', processQueue);
   handleHash();
   refreshFab();

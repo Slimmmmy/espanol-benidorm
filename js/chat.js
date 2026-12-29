@@ -170,7 +170,7 @@ function paintPending(container) {
     + (pending.length ? `<span class="chat-shots-hint">Напишите, с кем переписка (необязательно), и нажмите ➤</span>` : '');
   box.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { pending.splice(Number(b.dataset.rm), 1); paintPending(container); }; });
   const input = container.querySelector('#chat-input');
-  if (input) input.placeholder = pending.length ? 'С кем переписка? (необязательно)' : 'Спроси наставника…';
+  if (input) input.placeholder = pending.length ? 'С кем переписка? (необязательно)' : 'Спроси…';
   if (pending.length) scrollBottom();
 }
 
@@ -216,8 +216,8 @@ export async function render(container) {
       <button id="chat-attach" aria-label="Прислать скриншоты переписки">${icon('image')}</button>
       <input id="chat-file" class="sr-only" type="file" accept="image/*" multiple>
       <button id="chat-mic" aria-label="Сказать по-испански">${icon('mic')}</button>
-      <input id="chat-input" type="text" placeholder="Спроси наставника…" autocapitalize="sentences">
-      <button id="chat-send">➤</button>
+      <textarea id="chat-input" rows="1" placeholder="Спроси…" aria-label="Сообщение наставнику" autocapitalize="sentences" enterkeyhint="send"></textarea>
+      <button id="chat-send" aria-label="Отправить">➤</button>
     </div>
   `;
   const history = await getHistory();

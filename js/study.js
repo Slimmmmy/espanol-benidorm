@@ -189,7 +189,7 @@ function renderCard(container) {
       <p id="study-status" class="status"></p>
       <div id="study-back" class="hidden"></div>
     </div>
-    ${drillsLink()}`;
+    <a class="drills-mini" href="#drills">Тренажёры${icon('arrow', 'ic ic-sm')}</a>`;
 
   const q = (s) => container.querySelector(s);
   if (q('#study-reveal')) q('#study-reveal').onclick = () => reveal(container, null);
