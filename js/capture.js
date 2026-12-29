@@ -1,6 +1,7 @@
 // Быстрая запись услышанного слова: кнопка «＋ слово» на любом экране.
 // Запись сохраняется мгновенно во «Входящие», ИИ разбирается в фоне: уверен — сам кладёт слово в словарь
 // (с «Отменить» и «Не то?»), сомневается — предлагает 2–3 варианта. Без сети — разберёт позже.
+import { onRoute } from './app.js';
 import { getSetting, setSetting, deleteWord } from './db.js';
 import { resolveHeardWord } from './claude.js';
 import { saveWordWithId } from './wordpick.js';
@@ -11,8 +12,6 @@ import { escapeHtml } from './util.js';
 import { autoSync } from './sync.js';
 
 const MAX_ITEMS = 50;
-// Где кнопка только мешает: своё поле ввода внизу, ответы у нижнего края, своя кнопка записи, настройки.
-const HIDE_ON = new Set(['chat', 'roleplay', 'study', 'drills', 'speech', 'placement', 'session', 'dictionary', 'progress', 'settings', 'notify', 'voice']);
 const DONE = new Set(['added', 'exists', 'empty', 'dismissed']);
 
 // ── Чистые функции ───────────────────────────────────
@@ -158,8 +157,6 @@ async function renderList() {
 async function refreshFab() {
   const fab = el('cap-fab');
   if (!fab) return;
-  const screen = (location.hash.slice(1) || 'today');
-  fab.classList.toggle('hidden', HIDE_ON.has(screen) || sheetOpen);
   fab.classList.toggle('cap-alert', needsChoice(await getInbox()) > 0);
 }
 
@@ -234,7 +231,7 @@ async function onAction(ev) {
 export function initCapture() {
   if (el('cap-fab')) return;
   document.body.insertAdjacentHTML('beforeend', `
-    <button id="cap-fab" aria-label="Быстро записать слово">${icon('plus', 'ic')}</button>
+    <button type="button" id="cap-fab" aria-label="Быстро записать слово">${icon('plus', 'ic')}</button>
     <div id="cap-toast" role="status"></div>
     <div id="cap-sheet">
       <div class="cap-panel">
@@ -250,7 +247,12 @@ export function initCapture() {
         <div id="cap-list"></div>
       </div>
     </div>`);
-  el('cap-fab').onclick = openSheet;
+  const fab = el('cap-fab');
+  fab.onclick = openSheet;
+  // Место кнопки — верхняя панель рядом с профилем: там она ничего не закрывает. Панель перерисовывается с каждым разделом.
+  const place = () => { const p = document.querySelector('#topbar .profile-btn'); if (p) p.before(fab); };
+  onRoute(place);
+  place();
   el('cap-close').onclick = closeSheet;
   el('cap-sheet').addEventListener('click', (e) => { if (e.target.id === 'cap-sheet') closeSheet(); });
   el('cap-add').onclick = () => submit();
@@ -288,18 +290,9 @@ export function initCapture() {
   };
   window.addEventListener('hashchange', () => {
     if (sheetOpen) closeSheet(); // панель не должна оставаться поверх другого раздела
-    el('cap-fab').classList.remove('away');
     handleHash();
     refreshFab();
   });
-  // Листают вниз, то есть читают, — кнопка уходит с текста; листнули вверх — возвращается.
-  let lastY = window.scrollY;
-  window.addEventListener('scroll', () => {
-    const y = window.scrollY;
-    if (Math.abs(y - lastY) < 8) return;
-    el('cap-fab').classList.toggle('away', y > lastY && y > 40);
-    lastY = y;
-  }, { passive: true });
   window.addEventListener('online', processQueue);
   handleHash();
   refreshFab();

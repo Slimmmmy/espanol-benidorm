@@ -78,8 +78,6 @@ function sessionCta(session, goal, plan) {
 function goalHtml(goal) {
   const e = escapeHtml;
   const left = goal.total - goal.done;
-  // Шаги цели — одной строкой: подробный маршрут теперь в кнопке «Начать занятие».
-  const steps = goal.steps.map((st) => `<span class="goal-pill${st.done ? ' done' : ''}">${st.done ? icon('check', 'ic ic-sm') : ''}${e(st.title)}</span>`).join('');
   const head = goal.complete
     ? '<div class="goal-title">Цель дня выполнена</div><div class="goal-sub es">¡Muy bien! Hasta mañana.</div>'
     : `<div class="goal-title">Цель дня</div><div class="goal-sub">${left === 1 ? 'Остался один шаг' : `Осталось шагов: ${left}`}</div>`;
@@ -88,21 +86,18 @@ function goalHtml(goal) {
       <div class="goal-ringbox" role="img" aria-label="Выполнено ${goal.done} из ${goal.total}">${ringSvg(goal.done, goal.total)}<span class="goal-count">${goal.done}<small>/${goal.total}</small></span></div>
       <div>${head}</div>
     </div>
-    <div class="goal-pills">${steps}</div>
   </section>`;
 }
 
 function heroHtml(stats) {
   const e = escapeHtml;
-  const date = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
   const freezes = stats.freezes || 0;
   const ice = Array.from({ length: freezes }, () => `<span class="chip chip-ice" title="Заморозка: спасёт серию, если пропустишь день">${icon('snow', 'ic ic-sm')}</span>`).join('');
   const risk = stats.streakAtRisk && stats.streak > 0 ? '<p class="hero-note">Позанимайся сегодня, чтобы не потерять серию.</p>' : '';
   const streak = stats.streak > 0
     ? `<span class="chip chip-streak">${icon('flame', 'ic ic-sm')}<b>${stats.streak}</b>&nbsp;${dayWord(stats.streak)} подряд</span>`
-    : `<span class="chip">${icon('flame', 'ic ic-sm')}Начни серию сегодня</span>`;
+    : `<span class="chip">${icon('flame', 'ic ic-sm')}Начни серию</span>`;
   return `<header class="hero">
-    <div class="hero-date">${e(date)}</div>
     <div class="hero-hello es">${e(greeting(new Date().getHours()))}</div>
     <div class="hero-row">${streak}${ice}</div>
     ${risk}

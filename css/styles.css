@@ -98,7 +98,7 @@ body {
 a { color: var(--sea); }
 
 #screen {
-  padding: 6px max(16px, env(safe-area-inset-right)) calc(var(--nav-h) + env(safe-area-inset-bottom) + 84px) max(16px, env(safe-area-inset-left)); /* снизу запас под кнопку «＋ слово» */
+  padding: 6px max(16px, env(safe-area-inset-right)) calc(var(--nav-h) + env(safe-area-inset-bottom) + 24px) max(16px, env(safe-area-inset-left));
   max-width: 680px;
   margin: 0 auto;
 }
@@ -226,8 +226,9 @@ summary { min-height: 44px; align-content: center; }
 /* ── Сегодня ────────────────────────────────────────── */
 .hero {
   position: relative; overflow: hidden;
-  padding: 22px 20px 20px;
-  margin: 2px 0 14px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px;
+  padding: 12px 16px;
+  margin: 2px 0 10px;
   border-radius: var(--r-lg);
   background: linear-gradient(160deg, var(--surface-2), var(--surface) 70%);
   border: 1px solid var(--line);
@@ -243,10 +244,9 @@ summary { min-height: 44px; align-content: center; }
   mask-size: 44px 44px, 100% 100%;
 }
 .hero > * { position: relative; }
-.hero-date { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); }
-.hero-hello { font-size: 2.5rem; font-weight: 600; font-style: italic; line-height: 1.1; margin: 6px 0 14px; color: var(--ink); letter-spacing: -0.01em; }
+.hero-hello { font-size: 1.375rem; font-weight: 600; font-style: italic; line-height: 1.1; margin: 0; color: var(--ink); letter-spacing: -0.01em; }
 .hero-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.hero-note { margin: 12px 0 0; font-size: 0.875rem; color: var(--warn); }
+.hero-note { width: 100%; margin: 0; font-size: 0.875rem; color: var(--warn); }
 .chip {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 12px; border-radius: 999px;
@@ -260,10 +260,10 @@ summary { min-height: 44px; align-content: center; }
 
 .goal {
   background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--r-lg); padding: 16px;
+  border-radius: var(--r-lg); padding: 10px 14px;
 }
 .goal-complete { border-color: var(--ok); }
-.goal-head { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
+.goal-head { display: flex; align-items: center; gap: 14px; }
 .goal-ringbox { position: relative; width: 64px; height: 64px; flex-shrink: 0; }
 .goal-ring { width: 64px; height: 64px; transform: rotate(-90deg); }
 .ring-track { fill: none; stroke: var(--line); stroke-width: 7; }
@@ -293,10 +293,11 @@ summary { min-height: 44px; align-content: center; }
 .goal-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .goal-text .muted { font-size: 0.8125rem; }
 
-.td-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.td-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; container-type: inline-size; }
+/* Узко или крупный шрифт: от действия остаётся стрелка, название помещается целиком */
 .td-card {
   display: flex; align-items: center; gap: 14px; width: 100%; margin: 0;
-  padding: 14px; text-align: left;
+  padding: 11px 12px; text-align: left;
   background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md);
   font-weight: 400;
 }
@@ -305,10 +306,11 @@ summary { min-height: 44px; align-content: center; }
   display: grid; place-items: center; background: var(--sea-soft); color: var(--sea);
 }
 .td-done .td-icon { background: var(--ok-soft); color: var(--ok); }
-.td-text { flex: 1; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; }
+.td-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .td-title { font-weight: 700; font-size: 1rem; }
 .td-sub { color: var(--muted); font-size: 0.875rem; }
 .td-cta { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 700; font-size: 0.875rem; flex-shrink: 0; }
+@container (max-width: 18em) { .td-cta { font-size: 0; } }
 .td-done .td-cta { color: var(--muted); }
 
 /* ── Учить: карточка как плитка азулежу ─────────────── */
@@ -345,6 +347,25 @@ summary { min-height: 44px; align-content: center; }
 .grade-4 button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; padding: 8px 2px; font-size: 0.8125rem; white-space: nowrap; min-width: 0; }
 .grade-4 button small { font-size: 0.75rem; font-weight: 600; opacity: .75; font-variant-numeric: tabular-nums; }
 .grade-4 button.suggested { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink-2); }
+
+/* Карточка во весь экран: «Показать ответ» и оценки всегда на одном месте внизу, под большим пальцем */
+body:has(#screen[data-screen="study"]) { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+body:has(#screen[data-screen="study"]) :is(#topbar, #screen) { width: 100%; }
+#screen[data-screen="study"] { flex: 1 0 auto; display: flex; flex-direction: column; padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 12px); }
+#screen[data-screen="study"] h1 { margin-bottom: 6px; }
+#screen[data-screen="study"] .study-card { flex: 1 0 auto; display: flex; flex-direction: column; margin-bottom: 0; }
+#screen[data-screen="study"] :is(#study-reveal, #study-speak, .gender-row) { margin-top: auto; }
+#screen[data-screen="study"] :is(#study-reveal, #study-speak) { min-height: 64px; font-size: 1.0625rem; }
+#study-status:empty { display: none; }
+#screen[data-screen="study"] { position: relative; }
+.drills-mini {
+  position: absolute; top: 0; right: max(16px, env(safe-area-inset-right)); display: inline-flex; align-items: center; gap: 4px; min-height: 44px;
+  text-decoration: none; font-size: 0.875rem; font-weight: 600;
+}
+#study-back:not(.hidden) { flex: 1 0 auto; display: flex; flex-direction: column; }
+#study-back .word-ex { text-align: center; }
+#study-back .grade-4 { margin-top: auto; padding-top: 16px; }
+#study-back .grade-4 button { min-height: 64px; }
 
 /* ── Аудио / диалог ─────────────────────────────────── */
 .dlg-controls { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
@@ -425,8 +446,6 @@ summary { min-height: 44px; align-content: center; }
 .chat-bar { align-items: flex-end; }
 .chat-bar textarea { margin-top: 0; flex: 1; min-width: 0; min-height: 48px; max-height: 8.5rem; padding: 11px 12px; line-height: 1.4; resize: none; field-sizing: content; }
 .chat-bar button { margin: 0; width: 48px; height: 48px; padding: 0; flex-shrink: 0; display: grid; place-items: center; }
-/* Кнопки «＋» здесь нет — пустой запас под неё не нужен */
-#screen[data-screen="chat"], #screen[data-screen="roleplay"] { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 16px); }
 #chat-mic, #chat-attach, #rp-mic { background: var(--surface-2); color: var(--ink); border-color: var(--line); }
 .chat-say { display: grid; place-items: center; width: 44px; margin: 6px 0 0; padding: 0; font-size: 0.8125rem; background: transparent; border: 1px solid var(--line); color: var(--ink-2); border-radius: 8px; vertical-align: middle; }
 .chat-msg p { margin: 0 0 8px; }
@@ -524,7 +543,6 @@ summary { min-height: 44px; align-content: center; }
 
 @media (max-width: 360px) {
   .rp-grid { grid-template-columns: 1fr; }
-  .hero-hello { font-size: 2.125rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -581,18 +599,14 @@ summary { min-height: 44px; align-content: center; }
 
 /* ── Быстрая запись слова ───────────────────────────── */
 #cap-fab {
-  position: fixed; right: 16px; z-index: 55;
-  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 14px);
-  display: inline-flex; align-items: center; gap: 6px; margin: 0;
-  width: 54px; height: 54px; padding: 0; justify-content: center; border-radius: 50%;
-  background: var(--accent); color: var(--accent-ink);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); transition: transform .2s ease, opacity .2s;
+  position: relative; margin: 0 0 0 auto; width: 44px; height: 44px; padding: 0; flex-shrink: 0;
+  display: grid; place-items: center; border-radius: 50%;
 }
-#cap-fab.away { transform: translateY(90px); opacity: 0; pointer-events: none; }
-#cap-fab .ic { width: 24px; height: 24px; stroke-width: 2.4; }
+#cap-fab + .profile-btn { margin-left: 0; flex-shrink: 0; }
+#cap-fab .ic { width: 22px; height: 22px; stroke-width: 2.4; }
 #cap-fab.cap-alert::after {
-  content: ""; position: absolute; top: 4px; right: 6px; width: 10px; height: 10px;
-  border-radius: 50%; background: var(--sea); box-shadow: 0 0 0 2px var(--accent);
+  content: ""; position: absolute; top: 1px; right: 1px; width: 10px; height: 10px;
+  border-radius: 50%; background: var(--sea); box-shadow: 0 0 0 2px var(--bg);
 }
 #cap-sheet {
   position: fixed; inset: 0; z-index: 80; background: var(--scrim);
@@ -634,7 +648,7 @@ summary { min-height: 44px; align-content: center; }
 .cap-empty { font-size: 0.875rem; }
 #cap-toast {
   position: fixed; left: 16px; right: 16px; z-index: 75; max-width: 520px; margin: 0 auto;
-  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 76px);
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 14px);
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
   padding: 12px 14px; border-radius: var(--r-md);
   background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow); color: var(--ink);
@@ -667,7 +681,7 @@ summary { min-height: 44px; align-content: center; }
   background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
 }
 .seg-btn {
-  flex: 1; display: grid; place-items: center; min-height: 44px; padding: 0 6px; min-width: 0;
+  flex: 1; display: grid; place-items: center; min-height: 44px; padding: 0 3px; min-width: 0;
   border-radius: 999px; text-decoration: none; text-align: center;
   color: var(--muted); font-weight: 700; font-size: min(0.8125rem, 4vw); line-height: 1.15;
 }
@@ -776,9 +790,6 @@ button.icon-btn {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-.goal-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.goal-pill { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-size: 0.8125rem; font-weight: 600; }
-.goal-pill.done { background: var(--ok-soft); color: var(--ok); }
 
 /* ── Этап 3: грамматика ────────────────────────────── */
 .art { font-family: var(--font-body); font-style: normal; font-weight: 700; font-size: .78em; padding: 1px 7px; border-radius: 6px; vertical-align: .12em; }
@@ -960,8 +971,8 @@ button.hub-tile { margin: 0; text-align: left; font-weight: 400; align-items: fl
 .chat-shots-hint { color: var(--muted); font-size: 0.8125rem; min-width: 140px; }
 
 /* ── Открыта клавиатура iPhone (js/viewport.js) ─────── */
-/* Нижнее меню и «＋» убираются, поле разговора и панель записи встают ровно над клавиатурой. */
-.kb-open #nav, .kb-open #cap-fab, .kb-open #cap-toast { visibility: hidden; }
+/* Нижнее меню убирается, поле разговора и панель записи встают ровно над клавиатурой. */
+.kb-open #nav, .kb-open #cap-toast { visibility: hidden; }
 .kb-open #screen[data-screen] { padding-bottom: calc(var(--kb) + 24px); }
 .kb-open .chat-bar { bottom: var(--kb); }
 .kb-open .chat-shots { bottom: calc(var(--kb) + 64px); }
