@@ -446,13 +446,14 @@ export async function generateStory({ level, known = [], fresh = [], topic = '' 
   return parseReply(text);
 }
 
-// Скриншоты переписки → разбор сообщений ученика. images — массив base64 JPEG по порядку.
+// Скриншоты переписки → разбор сообщений ученика. images — [{ b64, part, parts }] в порядке прикрепления.
+// Куски одного длинного скриншота подписываем: их порядок точный, а отдельные скриншоты могли выбрать вразнобой.
 export function buildConvoMessages(images, note = '') {
   return [{
     role: 'user',
     content: [
-      ...images.flatMap((b64, i) => [
-        { type: 'text', text: `Скриншот ${i + 1} из ${images.length}:` },
+      ...images.flatMap(({ b64, part, parts }, i) => [
+        { type: 'text', text: `Картинка ${i + 1} из ${images.length}${parts > 1 ? ` (длинный скриншот, часть ${part} из ${parts})` : ''}:` },
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } },
       ]),
       { type: 'text', text: note ? `Контекст от ученика: ${note}` : 'Разбери переписку.' },
