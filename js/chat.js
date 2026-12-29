@@ -17,8 +17,8 @@ import { icon } from './icons.js';
 let busy = false;
 let profileSnapshot = null; // профиль фиксируется на время беседы — стабильное начало запроса для кэша
 let pending = [];           // скриншоты, прикреплённые к следующему сообщению (в историю не сохраняются)
-let draft = '';             // подпись к ним: переживает ошибку отправки и переход в другой раздел
-let sending = null;         // реплика со скриншотами, которая сейчас разбирается
+let draft = '';             // текст в поле ввода: переживает ошибку отправки и переход в другой раздел
+let sending = null;         // реплика, на которую наставник сейчас отвечает
 
 async function getHistory() { return (await getSetting('chatHistory')) || []; }
 // Обрезаем историю «ступенькой» (до 60, когда набралось 80): начало окна для API меняется редко.
@@ -102,44 +102,56 @@ async function voiceInput(container) {
   }
 }
 
-// Скриншоты переписки → разбор карточкой в чате. В историю идёт разбор (и его текст — для контекста
-// наставника), сами картинки не сохраняются. Реплика ученика попадает в историю только вместе с разбором:
-// без скриншотов она бесполезна, а при повторе после ошибки задвоилась бы.
-async function sendShots(container) {
+// Реплика ученика → ответ наставника. Реплика попадает в историю только вместе с ответом: иначе повтор
+// после ошибки её задвоит. При ошибке текст и скриншоты возвращаются на место, результат — null.
+// ask(history) получает историю вместе с новой репликой и возвращает ответ для истории.
+async function exchange(container, turn, text, shots, ask) {
   const input = container.querySelector('#chat-input');
-  const note = input.value.trim();
-  const shots = pending;
-  const turn = { role: 'user', content: `[Ученик прислал ${shotsLabel(shots.length)}]${note ? ` ${note}` : ''}`, shots: shots.length, note, ts: Date.now() };
   busy = true;
   sending = turn;
-  pending = [];
   draft = '';
   input.value = '';
-  paintPending(container);
-  let review;
-  let history;
   try {
-    renderLog(container, (await getHistory()).concat([turn]), true);
-    review = await reviewConversation(shots, note);
-    history = (await getHistory()).concat([turn, { role: 'assistant', content: convoText(review), review, ts: Date.now(), noSpeak: true }]);
+    const asked = (await getHistory()).concat([turn]);
+    renderLog(container, asked, true);
+    const reply = await ask(asked);
+    const history = (await getHistory()).concat([turn, { role: 'assistant', ts: Date.now(), ...reply }]);
     await saveHistory(history);
     sending = null;
+    return history;
   } catch (err) {
     sending = null;
-    // Не потерять скриншоты и подпись (и то, что ученик успел добавить, пока ждал) — можно отправить ещё раз.
+    // Вместе с тем, что ученик успел добавить, пока ждал.
     pending = shots.concat(pending);
     const now = container.querySelector('#chat-input');
-    draft = [note, now ? now.value.trim() : draft.trim()].filter(Boolean).join(' ');
+    draft = [text, now ? now.value.trim() : draft.trim()].filter(Boolean).join(' ');
     if (now) {
       now.value = draft;
       paintPending(container);
       const old = await getHistory().catch(() => []);
-      renderLog(container, old.concat([{ role: 'assistant', content: `⚠️ ${err.message}\n\nСкриншоты и подпись на месте — нажмите ➤, чтобы отправить ещё раз.`, ts: Date.now(), noSpeak: true }]), false);
+      const kept = shots.length ? 'Скриншоты и подпись на месте' : 'Текст остался в поле';
+      renderLog(container, old.concat([{ role: 'assistant', content: `⚠️ ${err.message}\n\n${kept} — нажмите ➤, чтобы отправить ещё раз.`, ts: Date.now(), noSpeak: true }]), false);
     }
-    return;
+    return null;
   } finally {
     busy = false;
   }
+}
+
+// Скриншоты переписки → разбор карточкой в чате. В историю идёт разбор (и его текст — для контекста
+// наставника), сами картинки не сохраняются.
+async function sendShots(container) {
+  const note = container.querySelector('#chat-input').value.trim();
+  const shots = pending;
+  pending = [];
+  paintPending(container);
+  const turn = { role: 'user', content: `[Ученик прислал ${shotsLabel(shots.length)}]${note ? ` ${note}` : ''}`, shots: shots.length, note, ts: Date.now() };
+  let review;
+  const history = await exchange(container, turn, note, shots, async () => {
+    review = await reviewConversation(shots, note);
+    return { content: convoText(review), review, noSpeak: true };
+  });
+  if (!history) return;
   renderLog(container, history, false);
   // Разбор уже сохранён: сбой журнала или статистики не повод отправлять скриншоты заново.
   try {
@@ -181,32 +193,17 @@ async function send(container, opts = {}) {
   const input = container.querySelector('#chat-input');
   const text = input.value.trim();
   if (!text) return;
-  busy = true;
-  draft = '';
-  input.value = '';
   input.focus();
-  let history = [];
-  try {
-    history = await getHistory();
-    history.push({ role: 'user', content: text, ts: Date.now(), ...(opts.voice ? { voice: true } : {}) });
-    await saveHistory(history);
-    renderLog(container, history, true);
+  const turn = { role: 'user', content: text, ts: Date.now(), ...(opts.voice ? { voice: true } : {}) };
+  const history = await exchange(container, turn, text, [], async (asked) => {
     if (!profileSnapshot) profileSnapshot = await buildProfile();
-    const reply = await chatReply(history, profileSnapshot, opts);
-    history.push({ role: 'assistant', content: reply, ts: Date.now() });
-    await saveHistory(history);
-    await recordActivity('chat');
-    autoSync(); // тихо отправить новую переписку в облако (если синхронизация настроена)
-    refreshMemory(text, reply);
-    if (!container.querySelector('#chat-log')) return;
-    renderLog(container, history, false);
-  } catch (err) {
-    if (container.querySelector('#chat-log')) {
-      renderLog(container, history.concat([{ role: 'assistant', content: '⚠️ ' + err.message, ts: Date.now(), noSpeak: true }]), false);
-    }
-  } finally {
-    busy = false;
-  }
+    return { content: await chatReply(asked, profileSnapshot, opts) };
+  });
+  if (!history) return;
+  renderLog(container, history, false);
+  try { await recordActivity('chat'); } catch (err) { /* необязательно */ }
+  autoSync(); // тихо отправить новую переписку в облако (если синхронизация настроена)
+  refreshMemory(text, history[history.length - 1].content);
 }
 
 export async function render(container) {
@@ -227,7 +224,7 @@ export async function render(container) {
   if (!container.querySelector('#chat-log')) return;
   renderLog(container, sending ? history.concat([sending]) : history, !!sending);
   const input = container.querySelector('#chat-input');
-  if (pending.length) input.value = draft;
+  input.value = draft;
   input.addEventListener('input', () => { draft = input.value; });
   container.querySelector('#chat-send').onclick = () => send(container);
   input.addEventListener('keydown', (ev) => {
