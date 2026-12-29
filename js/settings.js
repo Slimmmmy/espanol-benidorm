@@ -49,7 +49,8 @@ async function render(container) {
     <h2>Повторение</h2>
     <label>Карточки
       <select id="set-cardmode">
-        <option value="mixed">Разные типы: на слух, ввод, пропуск, вслух</option>
+        <option value="mixed">Больше вслух: фразы голосом и другие типы</option>
+        <option value="quiet">Без голоса: на слух, ввод, пропуск</option>
         <option value="classic">Только классические (слово → перевод)</option>
       </select>
     </label>

@@ -3,11 +3,12 @@ import { getAllWords, putWord, getSetting } from './db.js';
 import { fsrsSchedule, intervalLabel } from './fsrs.js';
 import { buildQueue } from './queue.js';
 import { pickCardType, makeCloze, checkAnswer, checkExact, checkFix, checkNounAnswer, nounGender, bareNoun, withArticle, CARD_TYPES } from './exercises.js';
+import { phraseOf, thinkSeconds, checkPhrase, suggestGrade } from './phrases.js';
 import { conjugate, conjugationTable, checkForm, tenseById, PERSONS } from './verbs.js';
 import { speak, canSpeak } from './tts.js';
 import { recognizeOnce, canRecognize } from './asr.js';
 import { escapeHtml } from './util.js';
-import { recordStudyDay } from './stats.js';
+import { recordStudyDay, dayKey } from './stats.js';
 import { recordActivity } from './activity.js';
 import { getLimits, refreshBadge } from './reminders.js';
 import { icon } from './icons.js';
@@ -18,6 +19,8 @@ let currentType = 'ru-es';
 let held = 0;
 let mode = 'mixed';
 let busy = false;
+let phrase = null; // фраза для карточки «Скажи фразу вслух»
+let shownAt = 0;
 let person = 0; // лицо для карточки глагола (выбирается при каждом показе)
 
 const GRADE_BTNS = [
@@ -52,6 +55,15 @@ function drillsLink() {
   return `<a class="drills-link" href="#drills">${icon('grammar', 'ic ic-sm')}<span>Тренажёры: глаголы, ser/estar, por/para, род, ложные друзья</span>${icon('arrow', 'ic ic-sm')}</a>`;
 }
 
+// «Не могу говорить» выключает устные карточки до конца дня: в транспорте или на работе.
+const MUTE_KEY = 'espanol-voice-off';
+function isMuted() {
+  try { return localStorage.getItem(MUTE_KEY) === dayKey(Date.now()); } catch (e) { return false; }
+}
+function setMuted(on) {
+  try { if (on) localStorage.setItem(MUTE_KEY, dayKey(Date.now())); else localStorage.removeItem(MUTE_KEY); } catch (e) { /* необязательно */ }
+}
+
 const verbForm = (w) => conjugate(w.verb, w.tense, person);
 
 // Испанское слово с цветным артиклем (el — бирюзовый, la — апельсиновый): род запоминается глазами.
@@ -62,7 +74,7 @@ export function nounHtml(w) {
   return `<span class="art art-${g}">${g}</span> <b>${e(bareNoun(w.es))}</b>`;
 }
 
-function answerHtml(w, suggest) {
+function answerHtml(w, suggest, tokens) {
   const e = escapeHtml;
   if (w.kind === 'verb') {
     const t = tenseById(w.tense);
@@ -80,6 +92,17 @@ function answerHtml(w, suggest) {
       <div class="study-es fix-right"><b>${e(w.es)}</b></div>
       ${w.topic ? `<div class="study-ru">${e(w.topic)}</div>` : ''}
       <button id="study-say">${icon('sound', 'ic ic-sm')} Озвучить</button>
+      ${gradeRowHtml(suggest)}`;
+  }
+  if (currentType === 'phrase') {
+    return `
+      <div class="study-es phrase-es" lang="es">${tokens ? tokens.map((t) => (t.ok ? e(t.w) : `<mark>${e(t.w)}</mark>`)).join(' ') : e(phrase.es)}</div>
+      ${phrase.es === w.es ? '' : `<div class="study-ru"><span lang="es">${nounHtml(w)}</span> — ${e(w.ru)}</div>`}
+      <div class="phrase-acts">
+        <button id="study-say">${icon('sound', 'ic ic-sm')} Озвучить</button>
+        <button id="study-repeat" class="ghost">${icon('mic', 'ic ic-sm')} Повторить</button>
+      </div>
+      <p id="study-repeat-status" class="status" role="status"></p>
       ${gradeRowHtml(suggest)}`;
   }
   const showEs = currentType !== 'es-ru'; // в карточке «Что это значит?» слово уже на лицевой стороне
@@ -136,20 +159,44 @@ function frontHtml(w, type) {
         <div class="gender-row"><button type="button" class="ghost" data-gender="el" aria-keyshortcuts="E">el</button><button type="button" class="ghost" data-gender="la" aria-keyshortcuts="L">la</button></div>`;
     case 'speak':
       return `<div class="study-front"><b>${e(w.ru)}</b></div><button id="study-speak">${icon('mic', 'ic ic-sm')} Сказать по-испански</button>`;
+    case 'phrase':
+      return `<div class="study-front phrase-ru"><b>${e(phrase.ru)}</b></div>
+        <div class="phrase-timer" aria-hidden="true"><span style="animation-duration:${thinkSeconds(phrase)}s"></span></div>
+        <button id="study-speak">${icon('mic', 'ic ic-sm')} Сказать по-испански</button>`;
     default:
       return `<div class="study-front"><b>${e(w.ru)}</b></div>`;
   }
 }
 
-function reveal(container, suggest, verdict = '') {
+const sayText = () => (currentType === 'phrase' ? phrase.es : current.kind === 'verb' ? verbForm(current) : withArticle(current));
+
+// Повтор за образцом после ответа: оценку карточки не меняет, но фраза ещё раз проговаривается целиком.
+async function repeatPhrase(container) {
+  const card = current;
+  const status = container.querySelector('#study-repeat-status');
+  status.textContent = '';
+  try {
+    const heard = await recognizeOnce('es-ES', { title: 'Повтори фразу' });
+    if (current !== card || !status.isConnected) return;
+    const { result } = checkPhrase(card, phrase, heard);
+    status.textContent = `${result === 'ok' ? 'Верно' : 'Услышал'}: «${heard}»`;
+  } catch (err) {
+    if (status.isConnected) status.textContent = err.message;
+  }
+}
+
+function reveal(container, suggest, verdict = '', tokens = null) {
   const back = container.querySelector('#study-back');
-  back.innerHTML = verdict + answerHtml(current, suggest);
+  back.innerHTML = verdict + answerHtml(current, suggest, tokens);
   back.classList.remove('hidden');
-  ['#study-reveal', '#study-check', '#study-speak'].forEach((s) => {
+  ['#study-reveal', '#study-check', '#study-speak', '#study-mute', '#study-unmute', '.phrase-timer'].forEach((s) => {
     const el = container.querySelector(s);
     if (el) el.classList.add('hidden');
   });
-  back.querySelector('#study-say').onclick = () => speak(current.kind === 'verb' ? verbForm(current) : withArticle(current));
+  back.querySelector('#study-say').onclick = () => speak(sayText());
+  const again = back.querySelector('#study-repeat');
+  if (again) again.onclick = () => repeatPhrase(container);
+  if (currentType === 'phrase') speak(phrase.es);
   back.querySelectorAll('[data-g]').forEach((b) => { b.onclick = () => grade(container, b.dataset.g); });
 }
 
@@ -175,10 +222,14 @@ async function grade(container, g) {
 function renderCard(container) {
   if (queue.length === 0) { renderEmpty(container); return; }
   current = queue[0];
-  const caps = { tts: canSpeak(), asr: canRecognize() };
+  phrase = phraseOf(current);
+  const muted = isMuted();
+  const caps = { tts: canSpeak(), asr: canRecognize() && !muted && mode !== 'quiet', phrase: !!phrase };
   currentType = pickCardType(current, caps, mode);
   person = Math.floor(Math.random() * PERSONS.length);
   if (currentType === 'cloze' && !makeCloze(current.example, current.es)) currentType = 'ru-es';
+  const voiceCard = currentType === 'phrase' || currentType === 'speak';
+  shownAt = Date.now();
   const needsReveal = ['ru-es', 'es-ru', 'listen'].includes(currentType);
   container.innerHTML = `
     <h1>Повторение <span class="muted">(осталось ${queue.length})</span></h1>
@@ -186,14 +237,19 @@ function renderCard(container) {
       <div class="study-type">${escapeHtml(CARD_TYPES[currentType])}</div>
       ${frontHtml(current, currentType)}
       ${needsReveal ? '<button id="study-reveal" aria-keyshortcuts="Space">Показать ответ</button>' : '<button id="study-giveup" class="ghost">Не знаю — показать</button>'}
+      ${voiceCard ? '<button id="study-mute" class="link-btn">Сейчас не могу говорить</button>' : ''}
+      ${muted && mode === 'mixed' ? '<button id="study-unmute" class="link-btn">Снова отвечать вслух</button>' : ''}
       <p id="study-status" class="status"></p>
       <div id="study-back" class="hidden"></div>
     </div>
     <a class="drills-mini" href="#drills">Тренажёры${icon('arrow', 'ic ic-sm')}</a>`;
 
   const q = (s) => container.querySelector(s);
+  let selfCheck = false; // распознавание не сработало: ученик оценивает себя сам
   if (q('#study-reveal')) q('#study-reveal').onclick = () => reveal(container, null);
-  if (q('#study-giveup')) q('#study-giveup').onclick = () => { q('#study-giveup').classList.add('hidden'); reveal(container, 'again'); };
+  if (q('#study-giveup')) q('#study-giveup').onclick = () => { q('#study-giveup').classList.add('hidden'); reveal(container, selfCheck ? null : 'again'); };
+  if (q('#study-mute')) q('#study-mute').onclick = () => { setMuted(true); renderCard(container); };
+  if (q('#study-unmute')) q('#study-unmute').onclick = () => { setMuted(false); renderCard(container); };
   if (q('#study-hear')) q('#study-hear').onclick = () => speak(current.es);
   if (currentType === 'listen' || currentType === 'es-ru') speak(current.es);
 
@@ -233,19 +289,37 @@ function renderCard(container) {
   }
 
   if (q('#study-speak')) {
-    q('#study-speak').onclick = async () => {
+    const card = current;
+    const btn = q('#study-speak');
+    btn.onclick = async () => {
+      // Время считаем до начала речи, а не до конца фразы; первая попытка решает, успел или нет.
+      if (btn.dataset.late === undefined) btn.dataset.late = currentType === 'phrase' && Date.now() - shownAt > thinkSeconds(phrase) * 1000 ? '1' : '';
+      const late = !!btn.dataset.late;
+      const timer = q('.phrase-timer');
+      if (timer) timer.classList.add('stopped');
       const status = q('#study-status');
       status.textContent = 'Слушаю… говори сейчас';
+      // Пока идёт запись, ученик мог открыть ответ или уйти с карточки.
+      const open = () => current === card && btn.isConnected && !btn.classList.contains('hidden');
       try {
-        const heard = await recognizeOnce('es-ES', { expected: current.es, title: 'Скажите по-испански' });
-        if (!container.querySelector('#study-back')) return;
+        // Для фразы эталон распознавателю не подсказываем: иначе он «услышит» правильный ответ вместо сказанного.
+        const heard = await recognizeOnce('es-ES', currentType === 'phrase' ? { title: 'Скажи фразу по-испански' } : { expected: card.es, title: 'Скажите по-испански' });
+        if (!open()) return;
         status.textContent = '';
-        const r = checkAnswer(current.es, heard);
-        if (q('#study-giveup')) q('#study-giveup').classList.add('hidden');
-        reveal(container, SUGGEST[r], verdictHtml(r, heard));
+        q('#study-giveup').classList.add('hidden');
+        if (currentType === 'phrase') {
+          const r = checkPhrase(card, phrase, heard);
+          const note = r.note || (r.result === 'ok' && late ? 'Верно, но долго. В разговоре пауза короче, поэтому карточка вернётся раньше.' : '');
+          reveal(container, suggestGrade(r.result, late), verdictHtml(r.result, heard, note), r.tokens);
+        } else {
+          const r = checkAnswer(card.es, heard);
+          reveal(container, SUGGEST[r], verdictHtml(r, heard));
+        }
       } catch (err) {
-        const s = container.querySelector('#study-status');
-        if (s) s.textContent = `${err.message} Можно нажать «Не знаю — показать».`;
+        if (!open()) return;
+        selfCheck = true;
+        q('#study-giveup').textContent = 'Показать ответ и оценить себя';
+        status.textContent = `${err.message} Можно сказать ещё раз или открыть ответ.`;
       }
     };
   }
@@ -296,6 +370,16 @@ if (typeof document !== 'undefined') {
       ev.preventDefault();
       grade(container, act.grade);
     }
+  });
+}
+
+// Вернулись в приложение из фона — время на ответ отсчитываем заново.
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    shownAt = Date.now();
+    const bar = document.querySelector('.phrase-timer span');
+    if (bar) { bar.style.animationName = 'none'; void bar.offsetWidth; bar.style.animationName = ''; }
   });
 }
 

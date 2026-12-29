@@ -8,6 +8,7 @@ export const CARD_TYPES = {
   type: 'Напиши по-испански',
   cloze: 'Вставь слово',
   speak: 'Скажи вслух',
+  phrase: 'Скажи фразу вслух',
   gender: 'El или la?',
   verb: 'Глагол',
   fix: 'Исправьте ошибку',
@@ -84,11 +85,16 @@ export function availableTypes(word, caps = {}) {
   return types;
 }
 
+// Цель — заговорить, поэтому две трети повторений знакомых слов устные: фраза, а если её нет — само слово.
+export const VOICE_SHARE = 2 / 3;
+
 // Новое слово сначала знакомим классической карточкой, дальше — чередуем типы.
+// caps.phrase — у слова есть фраза для ответа вслух.
 export function pickCardType(word, caps = {}, mode = 'mixed', rnd = Math.random) {
   if (word.kind === 'verb') return 'verb';
   if (word.kind === 'fix') return 'fix';
   if (mode === 'classic' || !(word.reps > 0)) return 'ru-es';
+  if (caps.asr && rnd() < VOICE_SHARE) return caps.phrase ? 'phrase' : 'speak';
   const types = availableTypes(word, caps);
   return types[Math.min(types.length - 1, Math.floor(rnd() * types.length))];
 }
