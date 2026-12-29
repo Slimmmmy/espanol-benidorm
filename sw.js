@@ -1,5 +1,5 @@
 // Service worker: кэш оболочки для офлайна. Версию бампать при изменении файлов.
-const CACHE = 'espanol-v46';
+const CACHE = 'espanol-v47';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/styles.css', './css/fonts.css',
   './fonts/unbounded-normal-cyrillic.woff2', './fonts/unbounded-normal-latin.woff2',
@@ -12,7 +12,7 @@ const SHELL = [
   './js/util.js', './js/srs.js', './js/tts.js', './js/dictionary.js', './js/study.js',
   './js/listening.js', './js/grammar.js',
   './js/assignments.js',
-  './js/stats.js', './js/asr.js', './js/speech.js', './js/progress.js',
+  './js/stats.js', './js/asr.js', './js/speech.js', './js/trabalenguas.js', './js/twisters.js', './js/progress.js',
   './js/daily.js',
   './js/profile.js', './js/teacher.js', './js/today.js',
   './js/chat.js',
@@ -21,7 +21,7 @@ const SHELL = [
   './js/wordpick.js', './js/reminders.js', './js/roleplay.js', './js/reader.js', './js/capture.js',
   './js/schemas.js', './js/session.js', './js/practice.js', './js/onboarding.js',
   './js/wordkey.js', './js/verbs.js', './js/sets.js', './js/drills.js',
-  './js/freq.js', './js/curriculum.js', './js/placement.js', './js/stories.js', './js/phonetics.js', './js/trabalenguas.js', './js/twisters.js', './js/voice.js', './js/photo.js', './js/notify.js', './js/textbook.js', './js/convo.js',
+  './js/freq.js', './js/curriculum.js', './js/placement.js', './js/stories.js', './js/phonetics.js', './js/voice.js', './js/photo.js', './js/notify.js', './js/textbook.js', './js/convo.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
