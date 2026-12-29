@@ -11,32 +11,32 @@ export async function getSyncConfig() {
   };
 }
 
-export async function pullRemote(cfg) {
-  let res;
-  try {
-    res = await fetch(`${cfg.url}/rest/v1/sync?code=eq.${encodeURIComponent(cfg.code)}&select=data`, {
-      headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
-    });
-  } catch (e) {
-    throw new Error('Нет сети — синхронизация недоступна.');
+// Запрос к облаку. Сбой сети (в Safari это «Load failed») превращаем в понятный текст.
+export async function cloudFetch(url, options) {
+  try { return await fetch(url, options); }
+  catch (e) {
+    throw new Error('Нет связи с облаком. Проверь интернет; если он есть, проверь Supabase URL в Настройках: база могла быть приостановлена или удалена.');
   }
-  if (!res.ok) throw new Error(`Ошибка чтения из облака (${res.status}). Проверь URL и ключ.`);
-  const rows = await res.json();
-  return rows && rows[0] ? rows[0].data : null;
+}
+
+// Таблица закрыта, строки доступны только через функции базы sync_get и sync_put по коду
+// (supabase/migrations). Ключ идёт в apikey: новые ключи sb_publishable_… — не JWT.
+async function rpc(cfg, fn, args, what) {
+  const res = await cloudFetch(`${cfg.url}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: { apikey: cfg.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(args),
+  });
+  if (!res.ok) throw new Error(`Ошибка ${what} (${res.status}). Проверь Supabase URL и ключ в Настройках.`);
+  return res;
+}
+
+export async function pullRemote(cfg) {
+  return (await rpc(cfg, 'sync_get', { p_code: cfg.code }, 'чтения из облака')).json();
 }
 
 export async function pushRemote(cfg, data) {
-  const res = await fetch(`${cfg.url}/rest/v1/sync`, {
-    method: 'POST',
-    headers: {
-      apikey: cfg.key,
-      Authorization: `Bearer ${cfg.key}`,
-      'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates,return=minimal',
-    },
-    body: JSON.stringify({ code: cfg.code, data, updated_at: new Date().toISOString() }),
-  });
-  if (!res.ok) throw new Error(`Ошибка записи в облако (${res.status}).`);
+  await rpc(cfg, 'sync_put', { p_code: cfg.code, p_data: data }, 'записи в облако');
 }
 
 export async function localSnapshot() {
@@ -108,15 +108,7 @@ export function autoSync() {
 
 // Отдельные строки таблицы sync (например, «код:push» — подписка на напоминания). Пусто — null.
 export async function getRow(cfg, code) {
-  let res;
-  try {
-    res = await fetch(`${cfg.url}/rest/v1/sync?code=eq.${encodeURIComponent(code)}&select=data`, {
-      headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
-    });
-  } catch (e) { throw new Error('Нет сети.'); }
-  if (!res.ok) throw new Error(`Ошибка чтения из облака (${res.status}).`);
-  const rows = await res.json();
-  return rows && rows[0] ? rows[0].data : null;
+  return pullRemote({ ...cfg, code });
 }
 
 export async function putRow(cfg, code, data) {

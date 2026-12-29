@@ -1,4 +1,4 @@
-// Логика напоминаний (чистые функции): когда слать, что слать. Используется GitHub Actions (scripts/remind.mjs).
+// Логика напоминаний (чистые функции): когда слать, что слать. Используется функцией Supabase remind (index.ts рядом).
 
 // Местные дата и минуты от полуночи в часовом поясе ученика.
 export function localParts(now, tz = 'Europe/Madrid') {
@@ -13,7 +13,7 @@ export const toMinutes = (hhmm) => {
   return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
 };
 
-// Окно отправки: с выбранного времени и 3 часа после (запуски по расписанию GitHub бывают с задержкой).
+// Окно отправки: с выбранного времени и 3 часа после (если запуск сорвался, следующий ещё успеет).
 export const WINDOW_MIN = 180;
 
 export function shouldSend(kind, cfg, state, now) {
@@ -107,11 +107,10 @@ export function buildMessage(kind, s, dayIndex = 0) {
   };
 }
 
-// Настройки из секрета PUSH_CONFIG (его формирует приложение). Ошибка — понятным текстом.
-export function parsePushConfig(raw) {
-  let c;
-  try { c = JSON.parse(raw); } catch (e) { throw new Error('PUSH_CONFIG: не JSON'); }
-  for (const k of ['url', 'key', 'code']) if (!c[k]) throw new Error(`PUSH_CONFIG: нет поля ${k}`);
-  if (!c.vapid || !c.vapid.publicKey || !c.vapid.privateKey) throw new Error('PUSH_CONFIG: нет ключей VAPID');
-  return { ...c, url: String(c.url).replace(/\/+$/, '') };
+// Шлём только в известные службы push: адрес приходит из базы, а функция не должна ходить куда попало.
+const PUSH_HOSTS = ['push.apple.com', 'fcm.googleapis.com', 'push.services.mozilla.com', 'notify.windows.com'];
+export function isPushEndpoint(endpoint) {
+  let u;
+  try { u = new URL(endpoint); } catch (e) { return false; }
+  return u.protocol === 'https:' && !u.port && PUSH_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
 }
