@@ -56,6 +56,8 @@ export function mistakesFromConvo(review) {
     .map((m) => ({ phrase: m.text, corrected: m.corrected, topic: m.topic || '' }));
 }
 
+export const CUT_NOTE = 'Разбор не поместился целиком: конца переписки или выводов не хватает. Пришлите последние скриншоты отдельно.';
+
 const MARK = { ok: '✓ верно', minor: '≈ неточность', error: '✗ ошибка', not_spanish: 'не по-испански' };
 
 // Разбор текстом — уходит наставнику как его прошлая реплика, чтобы он помнил переписку.
@@ -75,6 +77,7 @@ export function convoText(review) {
     `Разбор переписки${r.app ? ` (${r.app})` : ''}${r.context ? `: ${r.context}` : ''}`,
     r.register || '',
     ...lines,
+    r.incomplete ? CUT_NOTE : '',
     r.overall ? `Итог: ${r.overall}` : '',
     (r.tips || []).length ? `Советы: ${r.tips.join('; ')}` : '',
     r.reply && r.reply.es ? `Вариант ответа: ${r.reply.es}` : '',
@@ -105,6 +108,7 @@ export function reviewCardHtml(r) {
   const st = convoStats(r);
   return `<div class="cv-card">
     <div class="cv-head">${r.app ? `<b>${e(r.app)}</b> · ` : ''}${e(r.context || 'Разбор переписки')}</div>
+    ${r.incomplete ? `<div class="cut-note" role="status">⚠️ ${e(CUT_NOTE)}</div>` : ''}
     ${r.register ? `<div class="word-local">🗣 ${e(r.register)}</div>` : ''}
     ${st.mine ? `<div class="cv-score"><span class="cv-s-ok">${st.ok} верно</span><span class="cv-s-minor">${st.minor + st.other} неточн.</span><span class="cv-s-error">${st.error} ошиб.</span></div>` : ''}
     <div class="cv-log">${(r.messages || []).map(bubble).join('')}</div>

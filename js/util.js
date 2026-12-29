@@ -22,7 +22,7 @@ export function extractJson(text) {
     try { return JSON.parse(s.slice(start, end + 1)); } catch (e) { /* ниже пробуем починить */ }
   }
   const repaired = repairJson(s.slice(start));
-  if (repaired) return repaired;
+  if (repaired) return { ...repaired, incomplete: true }; // конец ответа потерян — см. parseReply в claude.js
   throw new Error('Ответ модели оборвался. Нажмите «Ещё раз».');
 }
 
@@ -80,6 +80,22 @@ export function repairJson(src) {
     s = s.slice(0, lastComma);
   }
   return null;
+}
+
+// После repairJson последний элемент массива может остаться без части полей (упражнение без ключа,
+// сообщение без оценки). Обрыв бывает только в конце, поэтому проверяем лишь «хвост» ответа.
+export function dropUnfinished(value, schema) {
+  if (Array.isArray(value) && value.length && schema.items) {
+    const head = value.slice(0, -1);
+    const last = value[value.length - 1];
+    const cut = (schema.items.required || []).some((k) => !last || last[k] === undefined);
+    return cut ? head : [...head, dropUnfinished(last, schema.items)];
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value) && schema.properties) {
+    const key = Object.keys(value).filter((k) => schema.properties[k]).pop();
+    return key ? { ...value, [key]: dropUnfinished(value[key], schema.properties[key]) } : value;
+  }
+  return value;
 }
 
 export function normalizeText(s) {

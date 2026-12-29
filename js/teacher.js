@@ -4,7 +4,7 @@
 import { registerFeature } from './app.js';
 import { buildProfile, saveProfileNote, recordLesson } from './profile.js';
 import { generateLesson, reviewLesson, generateTheory, generateTextbookExercises, askAboutLesson } from './claude.js';
-import { UNITS, STEPS, stepById, nextStep, recordResult, unitStats, isPassed, lessonBrief, startFor, LESSON_COUNT, PASS } from './textbook.js';
+import { UNITS, STEPS, stepById, nextStep, recordResult, unitStats, isPassed, lessonBrief, isTheoryComplete, startFor, LESSON_COUNT, PASS } from './textbook.js';
 import { escapeHtml, stagedStatus } from './util.js';
 import { enableWordPick, findExistingWord } from './wordpick.js';
 import { logMistakes, mistakesFromLesson } from './mistakes.js';
@@ -19,6 +19,7 @@ let busy = false;
 let lesson = null;   // текущие упражнения
 let current = null;  // текущий шаг учебника (null — свободный урок)
 let asked = [];      // вопросы к учителю в этом уроке
+let draft = null;    // неполная теория { id, theory }: только в памяти, в кэш и облако не попадает
 
 const e = escapeHtml;
 export const lessonNum = (step) => (step && step.kind === 'lesson' ? Number(step.id.slice(1)) : 0);
@@ -180,12 +181,16 @@ async function openStep(container, step, { refresh = false } = {}) {
 
   container.innerHTML = `${head}<div id="tb-theory"><p class="status" id="tch-status" role="status"></p></div>`;
   let theory = refresh ? null : await getSetting(theoryKey(step.id));
+  if (!refresh && !isTheoryComplete(theory) && draft && draft.id === step.id) theory = draft.theory;
   if (!theory) {
     busy = true;
     const stop = stagedStatus(container.querySelector('#tch-status'), ['Учитель готовит объяснение…', 'Подбираю примеры из жизни в Испании…', 'Собираю типичные ошибки русскоговорящих…', 'Пишу диалог и шпаргалку…'], 7000);
     try {
       theory = await generateTheory(lessonBrief(step), await buildProfile());
-      await setSetting(theoryKey(step.id), { ...theory, createdAt: Date.now() });
+      if (isTheoryComplete(theory)) {
+        await setSetting(theoryKey(step.id), { ...theory, createdAt: Date.now() });
+        draft = null;
+      } else draft = { id: step.id, theory };
     } catch (err) {
       stop();
       const s = container.querySelector('#tch-status');
@@ -202,7 +207,9 @@ async function openStep(container, step, { refresh = false } = {}) {
   }
   if (current !== step || !container.querySelector('#tb-theory')) return; // ушли с экрана
   const box = container.querySelector('#tb-theory');
-  box.innerHTML = `${theoryHtml(theory)}${askHtml()}
+  const cut = isTheoryComplete(theory) ? '' : `<div class="study-card cut-note" role="status">⚠️ Объяснение пришло не целиком: конца урока не хватает.
+    <button type="button" id="tb-rewrite" class="ghost">Написать заново</button></div>`;
+  box.innerHTML = `${cut}${theoryHtml(theory)}${askHtml()}
     <button id="tb-ex" class="big">${icon('arrow', 'ic ic-sm')} К упражнениям</button>
     <button id="tb-toc" class="ghost wide">К оглавлению</button>
     <details class="tch-extra"><summary>Объяснение не понравилось?</summary>
@@ -226,6 +233,7 @@ async function openStep(container, step, { refresh = false } = {}) {
   box.querySelector('#tb-ex').onclick = () => startExercises(container, step, theory);
   box.querySelector('#tb-toc').onclick = () => renderToc(container);
   box.querySelector('#tb-refresh').onclick = () => openStep(container, step, { refresh: true });
+  if (cut) box.querySelector('#tb-rewrite').onclick = () => openStep(container, step, { refresh: true });
 }
 
 async function ask(container, step, q) {
