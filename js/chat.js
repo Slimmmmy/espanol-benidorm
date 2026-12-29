@@ -17,6 +17,8 @@ import { icon } from './icons.js';
 let busy = false;
 let profileSnapshot = null; // профиль фиксируется на время беседы — стабильное начало запроса для кэша
 let pending = [];           // скриншоты, прикреплённые к следующему сообщению (в историю не сохраняются)
+let draft = '';             // подпись к ним: переживает ошибку отправки и переход в другой раздел
+let sending = null;         // реплика со скриншотами, которая сейчас разбирается
 
 async function getHistory() { return (await getSetting('chatHistory')) || []; }
 // Обрезаем историю «ступенькой» (до 60, когда набралось 80): начало окна для API меняется редко.
@@ -101,39 +103,51 @@ async function voiceInput(container) {
 }
 
 // Скриншоты переписки → разбор карточкой в чате. В историю идёт разбор (и его текст — для контекста
-// наставника), сами картинки не сохраняются.
+// наставника), сами картинки не сохраняются. Реплика ученика попадает в историю только вместе с разбором:
+// без скриншотов она бесполезна, а при повторе после ошибки задвоилась бы.
 async function sendShots(container) {
   const input = container.querySelector('#chat-input');
   const note = input.value.trim();
   const shots = pending;
+  const turn = { role: 'user', content: `[Ученик прислал ${shotsLabel(shots.length)}]${note ? ` ${note}` : ''}`, shots: shots.length, note, ts: Date.now() };
   busy = true;
+  sending = turn;
   pending = [];
+  draft = '';
   input.value = '';
   paintPending(container);
-  let history = [];
+  let review;
+  let history;
   try {
-    history = await getHistory();
-    history.push({ role: 'user', content: `[Ученик прислал ${shotsLabel(shots.length)}]${note ? ` ${note}` : ''}`, shots: shots.length, note, ts: Date.now() });
+    renderLog(container, (await getHistory()).concat([turn]), true);
+    review = await reviewConversation(shots, note);
+    history = (await getHistory()).concat([turn, { role: 'assistant', content: convoText(review), review, ts: Date.now(), noSpeak: true }]);
     await saveHistory(history);
-    renderLog(container, history, true);
-    const review = await reviewConversation(shots.map((s) => s.b64), note);
-    history.push({ role: 'assistant', content: convoText(review), review, ts: Date.now(), noSpeak: true });
-    await saveHistory(history);
-    await logMistakes(mistakesFromConvo(review), 'convo');
-    await recordActivity('grammar');
-    await recordStudyDay();
-    autoSync();
-    if (!container.querySelector('#chat-log')) return;
-    renderLog(container, history, false);
+    sending = null;
   } catch (err) {
-    pending = shots; // не потерять скриншоты — можно отправить ещё раз
-    if (container.querySelector('#chat-log')) {
+    sending = null;
+    // Не потерять скриншоты и подпись (и то, что ученик успел добавить, пока ждал) — можно отправить ещё раз.
+    pending = shots.concat(pending);
+    const now = container.querySelector('#chat-input');
+    draft = [note, now ? now.value.trim() : draft.trim()].filter(Boolean).join(' ');
+    if (now) {
+      now.value = draft;
       paintPending(container);
-      renderLog(container, history.concat([{ role: 'assistant', content: '⚠️ ' + err.message, ts: Date.now(), noSpeak: true }]), false);
+      const old = await getHistory().catch(() => []);
+      renderLog(container, old.concat([{ role: 'assistant', content: `⚠️ ${err.message}\n\nСкриншоты и подпись на месте — нажмите ➤, чтобы отправить ещё раз.`, ts: Date.now(), noSpeak: true }]), false);
     }
+    return;
   } finally {
     busy = false;
   }
+  renderLog(container, history, false);
+  // Разбор уже сохранён: сбой журнала или статистики не повод отправлять скриншоты заново.
+  try {
+    await logMistakes(mistakesFromConvo(review), 'convo');
+    await recordActivity('grammar');
+    await recordStudyDay();
+  } catch (err) { /* необязательно */ }
+  autoSync();
 }
 
 function paintPending(container) {
@@ -168,6 +182,7 @@ async function send(container, opts = {}) {
   const text = input.value.trim();
   if (!text) return;
   busy = true;
+  draft = '';
   input.value = '';
   input.focus();
   let history = [];
@@ -194,7 +209,7 @@ async function send(container, opts = {}) {
   }
 }
 
-async function render(container) {
+export async function render(container) {
   profileSnapshot = null;
   container.innerHTML = `
     <h1>Наставник</h1>
@@ -210,9 +225,12 @@ async function render(container) {
   `;
   const history = await getHistory();
   if (!container.querySelector('#chat-log')) return;
-  renderLog(container, history, false);
+  renderLog(container, sending ? history.concat([sending]) : history, !!sending);
+  const input = container.querySelector('#chat-input');
+  if (pending.length) input.value = draft;
+  input.addEventListener('input', () => { draft = input.value; });
   container.querySelector('#chat-send').onclick = () => send(container);
-  container.querySelector('#chat-input').addEventListener('keydown', (ev) => {
+  input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); send(container); }
   });
   container.querySelector('#chat-mic').onclick = () => voiceInput(container);

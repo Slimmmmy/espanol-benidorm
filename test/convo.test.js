@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tallSlices, convoStats, mistakesFromConvo, convoText } from '../js/convo.js';
+import { tallSlices, convoStats, mistakesFromConvo, convoText, reviewCardHtml } from '../js/convo.js';
 import { shotsLabel } from '../js/chat.js';
 import { buildConvoMessages } from '../js/claude.js';
 import { CONVO_REVIEW } from '../js/schemas.js';
@@ -50,14 +50,33 @@ test('shotsLabel: склонение', () => {
 });
 
 test('buildConvoMessages: картинки по порядку + контекст', () => {
-  const [msg] = buildConvoMessages(['AAA', 'BBB'], 'хозяин квартиры');
+  const [msg] = buildConvoMessages([{ b64: 'AAA', part: 1, parts: 1 }, { b64: 'BBB', part: 1, parts: 1 }], 'хозяин квартиры');
   const imgs = msg.content.filter((c) => c.type === 'image');
   assert.deepEqual(imgs.map((c) => c.source.data), ['AAA', 'BBB']);
-  assert.equal(msg.content[0].text, 'Скриншот 1 из 2:');
+  assert.equal(msg.content[0].text, 'Картинка 1 из 2:');
   assert.ok(msg.content[msg.content.length - 1].text.includes('хозяин квартиры'));
 });
 
 test('схема разбора: тема ошибки — из единого перечня', () => {
   const t = CONVO_REVIEW.properties.messages.items.properties.topic.enum;
   assert.deepEqual(t, [...MISTAKE_TOPICS, '']);
+});
+
+test('buildConvoMessages: куски длинного скриншота подписаны', () => {
+  const [msg] = buildConvoMessages([{ b64: 'A', part: 1, parts: 2 }, { b64: 'B', part: 2, parts: 2 }, { b64: 'C', part: 1, parts: 1 }]);
+  assert.deepEqual(msg.content.filter((c) => c.type === 'text').map((c) => c.text), [
+    'Картинка 1 из 3 (длинный скриншот, часть 1 из 2):',
+    'Картинка 2 из 3 (длинный скриншот, часть 2 из 2):',
+    'Картинка 3 из 3:',
+    'Разбери переписку.',
+  ]);
+});
+
+test('группа: имя автора видно в карточке и в тексте для наставника', () => {
+  const r = { messages: [
+    { from: 'them', author: 'Marta <3', text: 'quedamos a las 8?', verdict: '' },
+    { from: 'them', author: '', text: 'vale', verdict: '' },
+  ] };
+  assert.equal(convoText(r), 'Разбор переписки\nMarta <3: quedamos a las 8?\nСобеседник: vale');
+  assert.match(reviewCardHtml(r), /Marta &lt;3/);
 });

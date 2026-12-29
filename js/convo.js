@@ -30,13 +30,14 @@ export function tallSlices(w, h, maxRatio = 2.2, overlap = 0.06) {
 export async function fileToImages(file) {
   const src = await loadImage(file);
   const out = [];
-  for (const s of tallSlices(src.width, src.height)) {
+  const slices = tallSlices(src.width, src.height);
+  for (const [i, s] of slices.entries()) {
     const { w, h } = scaleToFit(src.width, s.h, MAX_SIDE);
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
     c.getContext('2d').drawImage(src, 0, s.y, src.width, s.h, 0, 0, w, h);
-    out.push({ b64: c.toDataURL('image/jpeg', 0.85).split(',')[1], preview: c.toDataURL('image/jpeg', 0.4) });
+    out.push({ b64: c.toDataURL('image/jpeg', 0.85).split(',')[1], preview: c.toDataURL('image/jpeg', 0.4), part: i + 1, parts: slices.length });
   }
   return out;
 }
@@ -61,7 +62,7 @@ const MARK = { ok: '✓ верно', minor: '≈ неточность', error: '
 export function convoText(review) {
   const r = review || {};
   const lines = (r.messages || []).map((m) => {
-    if (m.from !== 'me') return `Собеседник: ${m.text}${m.translation ? ` (${m.translation})` : ''}`;
+    if (m.from !== 'me') return `${m.author || 'Собеседник'}: ${m.text}${m.translation ? ` (${m.translation})` : ''}`;
     const extra = [
       MARK[m.verdict] || '',
       m.corrected && m.corrected !== m.text ? `правильно: ${m.corrected}` : '',
@@ -92,6 +93,7 @@ function bubble(m) {
        ${m.explanation ? `<div class="cv-why">${e(m.explanation)}</div>` : ''}`
     : `${m.translation ? `<div class="cv-tr">${e(m.translation)}</div>` : ''}${m.explanation ? `<div class="cv-why">${e(m.explanation)}</div>` : ''}`;
   return `<div class="cv-msg ${mine ? 'cv-me' : 'cv-them'}${cls ? ` cv-${cls}` : ''}">
+    ${!mine && m.author ? `<div class="cv-tr">${e(m.author)}</div>` : ''}
     <div class="cv-bubble"><span class="tb-es">${e(m.text)}</span>${mine && MARK[m.verdict] ? `<span class="cv-badge">${MARK[m.verdict]}</span>` : ''}</div>
     ${mine && m.translation && m.verdict !== 'not_spanish' ? `<div class="cv-tr">${e(m.translation)}</div>` : ''}
     <div class="cv-details">${details}</div>
