@@ -1,5 +1,5 @@
-// «Логопед»: три режима — пары звуков (на слух), повтор за голосом (shadowing) и разбор фразы ИИ.
-import { registerFeature } from './app.js';
+// «Логопед»: четыре режима — скороговорки (twisters.js), пары звуков (на слух), повтор за голосом (shadowing) и разбор фразы ИИ.
+import { registerFeature, onRoute } from './app.js';
 import { recognizeOnce, canRecognize } from './asr.js';
 import { gradeSpeech } from './claude.js';
 import { speak, speakAndWait } from './tts.js';
@@ -8,6 +8,7 @@ import { diffWords } from './exercises.js';
 import { recordActivity } from './activity.js';
 import { PAIR_GROUPS, SHADOW, phoneticTips, pairQuestion } from './phonetics.js';
 import { icon } from './icons.js';
+import { renderTwisters, leaveTwisters } from './twisters.js';
 
 const PHRASES = [
   'El perro de San Roque no tiene rabo.',
@@ -18,11 +19,12 @@ const PHRASES = [
   'El cielo está despejado y hace calor.',
 ];
 const MODES = [
-  { id: 'pairs', title: 'Пары звуков' },
+  { id: 'twist', title: 'Скороговорки' },
+  { id: 'pairs', title: 'Пары' },
   { id: 'shadow', title: 'За голосом' },
-  { id: 'coach', title: 'Разбор фразы' },
+  { id: 'coach', title: 'Разбор' },
 ];
-let mode = 'pairs';
+let mode = 'twist';
 let groupId = 'r';
 let shadowIdx = 0;
 let coachIdx = 0;
@@ -194,13 +196,16 @@ function renderCoach(box) {
 async function render(container) {
   container.innerHTML = `
     <h1>Логопед</h1>
-    <div class="segment seg-inline" role="tablist" aria-label="Режим">${MODES.map((m) => `<button type="button" role="tab" class="seg-btn${m.id === mode ? ' active' : ''}" aria-selected="${m.id === mode}" data-mode="${m.id}">${m.title}</button>`).join('')}</div>
+    <div class="segment seg-inline seg-4" role="tablist" aria-label="Режим">${MODES.map((m) => `<button type="button" role="tab" class="seg-btn${m.id === mode ? ' active' : ''}" aria-selected="${m.id === mode}" data-mode="${m.id}">${m.title}</button>`).join('')}</div>
     <div id="sp-box"></div>
     <p class="status">Распознавание речи лучше всего работает в Chrome и Safari. Разрешите доступ к микрофону.</p>`;
   const box = container.querySelector('#sp-box');
   const paint = () => {
     container.querySelectorAll('[data-mode]').forEach((b) => { b.classList.toggle('active', b.dataset.mode === mode); b.setAttribute('aria-selected', String(b.dataset.mode === mode)); });
-    if (mode === 'pairs') renderPairs(box);
+    leaveTwisters();
+    box.dataset.mode = mode;
+    if (mode === 'twist') renderTwisters(box);
+    else if (mode === 'pairs') renderPairs(box);
     else if (mode === 'shadow') renderShadow(box);
     else renderCoach(box);
   };
@@ -208,4 +213,5 @@ async function render(container) {
   paint();
 }
 
+onRoute(() => leaveTwisters()); // ушли с экрана — запись и звук останавливаются
 registerFeature({ id: 'speech', title: 'Логопед', icon: '🗣️', order: 35, render });

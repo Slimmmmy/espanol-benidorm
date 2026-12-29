@@ -2,6 +2,7 @@
 import { mergeActivity } from './activity.js';
 import { mergeTextbook } from './textbook.js';
 import { mergeInbox } from './capture.js';
+import { mergeTwisters } from './trabalenguas.js';
 import { wordKey } from './wordkey.js';
 
 function normEs(s) { return String(s || '').trim().toLowerCase(); }
@@ -179,6 +180,7 @@ export function mergeSettings(a, b) {
   if (A.roleplayHistory || B.roleplayHistory) out.roleplayHistory = mergeRoleplay(A.roleplayHistory, B.roleplayHistory);
   if (A.readerPages || B.readerPages) out.readerPages = mergeReaderPages(A.readerPages, B.readerPages);
   if (A.inbox || B.inbox) out.inbox = mergeInbox(A.inbox, B.inbox);
+  if (A.twisters || B.twisters) out.twisters = mergeTwisters(A.twisters, B.twisters);
   if (A.stories || B.stories) out.stories = mergeStories(A.stories, B.stories);
   if (A.deletedWords || B.deletedWords) out.deletedWords = mergeTombstones(A.deletedWords, B.deletedWords);
   for (const key of new Set([...Object.keys(A), ...Object.keys(B)])) {
