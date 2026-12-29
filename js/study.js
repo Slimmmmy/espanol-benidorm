@@ -2,7 +2,7 @@ import { registerFeature } from './app.js';
 import { getAllWords, putWord, getSetting } from './db.js';
 import { fsrsSchedule, intervalLabel } from './fsrs.js';
 import { buildQueue } from './queue.js';
-import { pickCardType, makeCloze, checkAnswer, checkNounAnswer, nounGender, bareNoun, withArticle, CARD_TYPES } from './exercises.js';
+import { pickCardType, makeCloze, checkAnswer, checkExact, checkFix, checkNounAnswer, nounGender, bareNoun, withArticle, CARD_TYPES } from './exercises.js';
 import { conjugate, conjugationTable, checkForm, tenseById, PERSONS } from './verbs.js';
 import { speak, canSpeak } from './tts.js';
 import { recognizeOnce, canRecognize } from './asr.js';
@@ -219,7 +219,8 @@ function renderCard(container) {
       let r;
       let note = '';
       if (currentType === 'verb') r = checkForm(verbForm(current), said);
-      else if (currentType === 'cloze') r = checkAnswer(makeCloze(current.example, current.es).answer, said);
+      else if (currentType === 'cloze') r = checkExact(makeCloze(current.example, current.es).answer, said);
+      else if (currentType === 'fix') r = checkFix(current, said);
       else if (currentType === 'type') ({ result: r, note } = checkNounAnswer(current, said));
       else r = checkAnswer(current.es, said);
       if (currentType === 'verb' && r === 'close') note = 'Почти: проверьте ударение.';

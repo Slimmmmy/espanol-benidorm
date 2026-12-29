@@ -84,7 +84,7 @@ test('упражнения: оборванный ответ → понятная
 test('проверка ответов: оборванный ответ → ошибка, верные ответы не становятся неверными', async () => {
   cutAfter({ results: [{ correct: true, comment: 'c1' }, { correct: true, comment: 'c2' }] }, '"c1"}');
   await assert.rejects(C.reviewLesson({ topic: 't', exercises: [ex(1), ex(2)] }, ['b', 'b']), /оборвался/);
-  assert.deepEqual(limits, [900, C.MAX_OUTPUT_TOKENS]);
+  assert.deepEqual(limits, [2500, C.MAX_OUTPUT_TOKENS]);
 });
 
 test('проверка ключей: оборванная — применяется дописанное начало', async () => {

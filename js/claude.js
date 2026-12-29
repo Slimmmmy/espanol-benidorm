@@ -259,9 +259,25 @@ export async function reviewLesson(lesson, answers) {
     schema: S.LESSON_REVIEW,
     tier: 'chat',
     messages: [{ role: 'user', content: `Тема: ${lesson.topic}\nУпражнения и ответы ученика: ${JSON.stringify(items)}` }],
-    maxTokens: 900,
+    maxTokens: 2500,
   });
-  return parseReply(text);
+  return gradeLesson(lesson, answers, parseReply(text));
+}
+
+// Выбор варианта сверяем с ключом сами: модель здесь только объясняет и не может ошибиться в счёте.
+// Чистая функция.
+export function gradeLesson(lesson, answers, review) {
+  const exercises = lesson.exercises || [];
+  const results = (review && review.results) || [];
+  if (results.length < exercises.length) throw new Error(CUT_ERROR);
+  return {
+    ...review,
+    results: exercises.map((ex, i) => {
+      if (!answers[i]) return { ...results[i], correct: false, corrected: '' };
+      if (ex.type !== 'choice') return results[i];
+      return { ...results[i], correct: answers[i] === (ex.options || [])[ex.answer], corrected: '' };
+    }),
+  };
 }
 
 // Учебник: теория урока по проверенному плану (кэшируется на устройстве — второй раз бесплатно).
@@ -327,7 +343,7 @@ export async function chatReply(history, profile, opts = {}) {
     messages[messages.length - 1] = { role: last.role, content: `${last.content}\n\n(${VOICE_COACH_HINT})` };
   }
   const system = `${CHAT_TUTOR_SYSTEM}\nПрофиль ученика: ${JSON.stringify(profile)}`;
-  return callClaude({ system, messages, maxTokens: 700, tier: 'chat', cache: true });
+  return callClaude({ system, messages, maxTokens: 1500, tier: 'chat', cache: true });
 }
 
 export async function generateAssignment(profile, topic) {
@@ -355,7 +371,7 @@ export async function extractMemory(existingNotes, userMsg, assistantMsg, knownT
     system: MEMORY_EXTRACT_SYSTEM,
     schema: S.MEMORY_EXTRACT,
     messages: [{ role: 'user', content: `Текущие заметки: ${JSON.stringify(existingNotes || [])}\nИзвестные темы ошибок ученика: ${JSON.stringify(knownTopics)}\nУченик: ${userMsg || ''}\nПреподаватель: ${assistantMsg || ''}` }],
-    maxTokens: 400,
+    maxTokens: 1500,
   });
   return parseReply(text);
 }
@@ -363,7 +379,7 @@ export async function extractMemory(existingNotes, userMsg, assistantMsg, knownT
 export const ROLEPLAY_START = '(Начни сцену своей первой репликой.)';
 
 function sceneBrief(scene) {
-  return `Сцена: ${scene.title}\nТвоя роль: ${scene.role}\nОбстановка: ${scene.setting}\nЦель ученика: ${scene.goal}`;
+  return `Сцена: ${scene.title}\nТвоя роль: ${scene.role}\nОбстановка: ${scene.setting}\nЦель ученика: ${scene.goal}${(scene.targets || []).length ? `\nЭто вторая попытка той же сцены. По ходу разговора дай ученику естественный повод сказать эти фразы, но сам их не произноси и в "hint" не подставляй: ${scene.targets.join(' | ')}` : ''}`;
 }
 
 export async function roleplayReply(scene, history) {

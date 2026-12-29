@@ -51,8 +51,12 @@ function dialogueHtml(d) {
         <button id="lst-trans">Показать перевод</button>
         <button id="lst-dict">✍️ Диктант</button>
       </div>
-      <p class="muted">Нажми на любое слово — перевод и «＋ в словарь».</p>
-      <div id="lst-lines">${linesHtml(d)}</div>
+      <div id="lst-hidden"${answered || !d.question ? ' class="hidden"' : ''}>
+        <p class="muted">Сначала послушайте без текста и ответьте на вопрос: так тренируется слух.</p>
+        <button id="lst-show" class="ghost">Показать текст</button>
+      </div>
+      <div id="lst-lines"${answered || !d.question ? '' : ' class="hidden"'}>
+      <p class="muted">Нажми на любое слово — перевод и «＋ в словарь».</p>${linesHtml(d)}</div>
       ${d.question ? `<div class="dlg-q"><b>${e(d.question)}</b><div class="grade-row">${opts}</div><p id="lst-verdict" class="status"></p></div>` : ''}
       ${d.notes ? `<div class="word-local">📍 ${e(d.notes)}</div>` : ''}
     </div>`;
@@ -129,8 +133,14 @@ function wireDialogue(container, d) {
   container.querySelector('#lst-slow').onclick = () => speakSequence(d.lines, 'es-ES', { slow: true });
   container.querySelector('#lst-stop').onclick = () => stopSpeaking();
   container.querySelector('#lst-dict').onclick = () => showDictation(container, d);
+  const showText = () => {
+    container.querySelector('#lst-hidden').classList.add('hidden');
+    container.querySelector('#lst-lines').classList.remove('hidden');
+  };
+  container.querySelector('#lst-show').onclick = showText;
   const trans = container.querySelector('#lst-trans');
   trans.onclick = () => {
+    showText();
     const hidden = container.querySelector('.dlg-ru.hidden');
     const show = !!hidden;
     container.querySelectorAll('.dlg-ru').forEach((el) => el.classList.toggle('hidden', !show));
@@ -143,6 +153,7 @@ function wireDialogue(container, d) {
     b.onclick = () => {
       if (answered) return;
       answered = true;
+      showText();
       const chosen = Number(b.dataset.i);
       const answerIdx = Number(d.answer);
       const verdict = container.querySelector('#lst-verdict');
@@ -167,7 +178,7 @@ async function generate(container) {
   status.textContent = 'Генерирую диалог…';
   container.querySelector('#lst-out').innerHTML = '';
   try {
-    dialogue = await generateDialogue(topic);
+    dialogue = await generateDialogue(topic, (await getSetting('level')) || 'A2-B1');
     answered = false;
     if (!container.querySelector('#lst-out')) return; // ушли на другой экран
     status.textContent = '';

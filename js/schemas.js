@@ -47,7 +47,7 @@ const EXERCISE = obj({
 export const LESSON_GEN = obj({ topic: str, explanation: str, exercises: arr(EXERCISE) });
 
 export const LESSON_REVIEW = obj({
-  results: arr(obj({ correct: bool, comment: str })),
+  results: arr(obj({ correct: bool, comment: str, corrected: str, topic: topicOrNone })),
   summary: str,
   nextTopic: str,
   profileNote: str,

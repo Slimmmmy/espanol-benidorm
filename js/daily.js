@@ -10,6 +10,7 @@ import { logMistakes } from './mistakes.js';
 import { recordActivity } from './activity.js';
 import { nextFrequent } from './freq.js';
 import { icon } from './icons.js';
+import { genderFromArticle } from './exercises.js';
 
 function todayKey() { return `daily-${dayKey(Date.now())}`; }
 
@@ -86,7 +87,7 @@ async function render(container) {
         b.disabled = true;
         try {
           const now = Date.now();
-          await putWord({ es: w.es, ru: w.ru, example: w.example, exampleRu: w.exampleRu, pos: '', gender: '', local: w.local, source: 'daily', createdAt: now, ...newCard(now) });
+          await putWord({ es: w.es, ru: w.ru, example: w.example, exampleRu: w.exampleRu, pos: '', gender: genderFromArticle(w.es), local: w.local, source: 'daily', createdAt: now, ...newCard(now) });
           await recordStudyDay();
           w.added = true;
           await setSetting(todayKey(), set);

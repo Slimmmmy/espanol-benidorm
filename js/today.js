@@ -123,7 +123,7 @@ async function render(container) {
   refreshBadge(queueLeft);
 
   const dailyDone = s.dailyTotal > 0 && s.dailyAdded >= s.dailyTotal;
-  const plan = planSession({ queueLeft, dailyAdded: s.dailyAdded, dailyTotal: s.dailyTotal, nextUnit: nextLesson, dayNum: Math.floor(Date.now() / 86400000) });
+  const plan = planSession({ queueLeft, dailyAdded: s.dailyAdded, dailyTotal: s.dailyTotal });
   const session = loadSession();
   const courseCard = s.nextUnitTitle
     ? card('teacher', 'Учебник', s.nextUnitTitle, 'Учить', '#teacher', (activity.lesson || 0) > 0)
