@@ -1,15 +1,12 @@
 // «Напоминания»: настоящие push-уведомления на iPhone (iOS 16.4+, приложение на экране «Домой»).
-// Утром — сколько карточек ждёт и серия; вечером — если ещё не занимались. Отправляет GitHub Actions
-// (scripts/remind.mjs) по секрету PUSH_CONFIG, который формируется здесь. Ключи VAPID создаются на телефоне.
+// Утром — сколько карточек ждёт и серия; вечером — если ещё не занимались. Отправляет функция
+// Supabase remind (supabase/functions/remind) по расписанию. Ключи VAPID создаются на телефоне и хранятся в строке «код:push».
 import { registerFeature } from './app.js';
 import { getSetting, setSetting } from './db.js';
-import { getSyncConfig, getRow, putRow } from './sync.js';
+import { getSyncConfig, getRow, putRow, cloudFetch } from './sync.js';
 import { downloadReminder } from './reminders.js';
 import { escapeHtml } from './util.js';
 import { icon } from './icons.js';
-
-const REPO = 'Slimmmmy/espanol-benidorm';
-const APP_URL = 'https://slimmmmy.github.io/espanol-benidorm/';
 
 export const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 export function fromB64url(s) {
@@ -17,9 +14,15 @@ export function fromB64url(s) {
   return Uint8Array.from(b, (c) => c.charCodeAt(0));
 }
 
-// Секрет для GitHub: доступ к своей строке Supabase + ключи VAPID. Чистая функция.
-export function buildPushConfig(sync, vapid) {
-  return JSON.stringify({ v: 1, url: sync.url, key: sync.key, code: sync.code, vapid, subject: APP_URL });
+// Тестовое уведомление по-настоящему: через сервер, как придёт и утреннее.
+async function sendTest(sync) {
+  const res = await cloudFetch(`${sync.url}/functions/v1/remind`, {
+    method: 'POST',
+    headers: { apikey: sync.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: sync.code }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || !out.ok) throw new Error(out.error || `Не удалось отправить (${res.status}).`);
 }
 
 export const isStandalone = () => typeof window !== 'undefined'
@@ -58,7 +61,7 @@ async function subscribeAndSave() {
     if (key && b64url(new Uint8Array(key)) !== vapid.publicKey) { await sub.unsubscribe(); sub = null; }
   }
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64url(vapid.publicKey) });
-  await putRow(sync, `${sync.code}:push`, { subscription: sub.toJSON(), ...(await prefs()), updatedAt: Date.now() });
+  await putRow(sync, `${sync.code}:push`, { subscription: sub.toJSON(), vapid, ...(await prefs()), updatedAt: Date.now() });
   await setSetting('pushEndpoint', sub.endpoint);
   return { sync, vapid };
 }
@@ -88,7 +91,6 @@ async function render(container) {
   const supported = pushSupported();
   const perm = supported ? Notification.permission : 'unsupported';
   const endpoint = await getSetting('pushEndpoint');
-  const vapid = await getSetting('vapid');
   let state = null;
   if (syncOk && endpoint) { try { state = await getRow(sync, `${sync.code}:push-state`); } catch (err) { /* нет сети */ } }
   const ready = perm === 'granted' && !!endpoint;
@@ -111,25 +113,11 @@ async function render(container) {
     <label>Вечером
       <input id="ntf-evening" type="time" value="${e(p.evening)}">
     </label>
-    <p class="status">Часовой пояс: ${e(p.tz)}. Сообщение может прийти с опозданием до получаса.</p>
+    <p class="status">Часовой пояс: ${e(p.tz)}. Сообщение может прийти на несколько минут позже.</p>
 
     ${supported ? `<button id="ntf-enable" class="big">${icon('check', 'ic ic-sm')} ${ready ? 'Сохранить время' : 'Включить уведомления'}</button>` : '<p class="gr-bad">Этот браузер не поддерживает уведомления. На iPhone нужна iOS 16.4+ и приложение с экрана «Домой».</p>'}
-    <button id="ntf-sample" class="ghost wide">Показать пример уведомления</button>
+    ${ready ? '<button id="ntf-test" class="ghost wide">Прислать тестовое уведомление</button>' : '<button id="ntf-sample" class="ghost wide">Показать пример уведомления</button>'}
     <p id="ntf-status" class="status" role="status"></p>
-
-    ${ready && vapid ? `<h2>Последний шаг — один раз</h2>
-    <div class="word-card">
-      <p>Сообщения отправляет GitHub (там живёт приложение). Добавьте ему ключ:</p>
-      <ol class="howto">
-        <li>Нажмите «Скопировать ключ».</li>
-        <li>Откройте <a href="https://github.com/${REPO}/settings/secrets/actions/new" target="_blank" rel="noopener">GitHub → Settings → Secrets → New secret</a>.</li>
-        <li>Name: <b>PUSH_CONFIG</b>, Secret: вставьте ключ → «Add secret».</li>
-        <li>Проверка: <a href="https://github.com/${REPO}/actions/workflows/remind.yml" target="_blank" rel="noopener">Actions → remind</a> → «Run workflow» — через минуту придёт тестовое уведомление.</li>
-      </ol>
-      <button id="ntf-copy">${icon('plus', 'ic ic-sm')} Скопировать ключ</button>
-      <details class="tch-extra"><summary>Показать ключ</summary><textarea id="ntf-secret" rows="5" readonly>${e(buildPushConfig(sync, vapid))}</textarea></details>
-      <p class="status">В ключе — доступ к вашей строке синхронизации и ключ подписи уведомлений. Не публикуйте его; в секретах GitHub он хранится скрыто.</p>
-    </div>` : ''}
 
     <h2>Без интернета</h2>
     <p class="status">Запасной вариант: ежедневное событие в календаре iPhone с напоминанием (текст всегда одинаковый).</p>
@@ -154,15 +142,26 @@ async function render(container) {
           if (r !== 'granted') throw new Error(r === 'denied' ? 'Уведомления запрещены. Разрешите их: Настройки iPhone → Уведомления → Español.' : 'Разрешение не дано.');
         }
         await subscribeAndSave();
-        status.textContent = 'Готово — время сохранено.';
-        render(container);
+        await render(container);
+        container.querySelector('#ntf-status').textContent = 'Готово — время сохранено.';
       } catch (err) {
         status.textContent = err.message;
         enable.disabled = false;
       }
     };
   }
-  q('#ntf-sample').onclick = async () => {
+  const testBtn = q('#ntf-test');
+  if (testBtn) {
+    testBtn.onclick = async () => {
+      testBtn.disabled = true;
+      status.textContent = 'Отправляю…';
+      try { await sendTest(sync); status.textContent = 'Отправлено — уведомление придёт через несколько секунд.'; }
+      catch (err) { status.textContent = err.message; }
+      testBtn.disabled = false;
+    };
+  }
+  const sample = q('#ntf-sample');
+  if (sample) sample.onclick = async () => {
     try {
       if (!pushSupported()) throw new Error('Уведомления не поддерживаются в этом браузере.');
       if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') throw new Error('Разрешите уведомления, чтобы увидеть пример.');
@@ -174,14 +173,6 @@ async function render(container) {
       status.textContent = 'Пример показан.';
     } catch (err) { status.textContent = err.message; }
   };
-  const copy = q('#ntf-copy');
-  if (copy) {
-    copy.onclick = async () => {
-      const text = q('#ntf-secret').value;
-      try { await navigator.clipboard.writeText(text); status.textContent = 'Ключ скопирован — вставьте его в GitHub как PUSH_CONFIG.'; }
-      catch (err) { q('#ntf-secret').closest('details').open = true; q('#ntf-secret').select(); status.textContent = 'Скопируйте ключ вручную из поля ниже.'; }
-    };
-  }
   q('#ntf-ics').onclick = () => downloadReminder(q('#ntf-morning').value || p.morning);
 }
 
