@@ -91,6 +91,37 @@ export function googleVoiceName(id) {
   return String(id || '').includes('-') ? id : `es-ES-Chirp3-HD-${id}`;
 }
 
+// Тот же голос по-русски: у Chirp 3 HD одно имя на все языки. У остальных семейств пары нет — берём голос того же пола.
+export function russianVoiceName(id, gender = 'f') {
+  const short = String(id || '').replace(/^es-ES-Chirp3-HD-/, '');
+  return `ru-RU-Chirp3-HD-${short && !short.includes('-') ? short : (gender === 'm' ? 'Charon' : 'Kore')}`;
+}
+
+// Русская речь с испанскими вставками → куски по языкам: латиница — испанский, кириллица — русский.
+// Склеенные куски дают исходный текст. Чистая функция.
+export function splitByLang(text) {
+  const out = [];
+  let lead = ''; // знаки перед первым словом
+  for (const tok of String(text || '').match(/[\p{L}\p{M}'’]+|[^\p{L}\p{M}'’]+/gu) || []) {
+    const last = out[out.length - 1];
+    if (!/\p{L}/u.test(tok)) { if (last) last.text += tok; else lead += tok; continue; }
+    const lang = /\p{Script=Cyrillic}/u.test(tok) ? 'ru' : 'es';
+    if (last && last.lang === lang) { last.text += tok; continue; }
+    // Открывающие знаки («¿¡( и дефис окончания) относятся к следующему куску.
+    let open = '';
+    if (last) {
+      open = (/[¿¡«"“([\-–—]+$/u.exec(last.text) || [''])[0];
+      last.text = last.text.slice(0, last.text.length - open.length);
+    }
+    out.push({ lang, text: lead + open + tok });
+    lead = '';
+  }
+  return out;
+}
+
+// Кусок → то, что произносим: без разметки и повисших знаков.
+export const speakable = (s) => String(s || '').replace(/[*_`#>«»"“”()[\]]/g, ' ').replace(/\s+/g, ' ').replace(/ (?=[.,!?…;:])/g, '').replace(/^[\s,.;:\-–—]+/, '').replace(/[\s,;:\-–—]+$/, '').trim();
+
 // Тело запроса к Google TTS. Чистая функция.
 export function buildGoogleRequest(text, voiceId, rate = 1) {
   const name = googleVoiceName(voiceId);
@@ -208,7 +239,8 @@ function googleError(status, body) {
 
 // Синтез с кэшем. rate — скорость речи на стороне Google (естественнее, чем ускорять запись).
 // Возвращает { blob, playRate } — playRate ≠ 1, если голос не принял speakingRate.
-async function synthesize(text, voiceId, rate = 1) {
+// store: false — не класть в кэш (реплики урока голосом не повторяются и вытеснили бы карточки).
+async function synthesize(text, voiceId, rate = 1, store = true) {
   const r = rateUnsupported ? 1 : rate;
   const cacheUrl = `https://tts.cache/${googleVoiceName(voiceId)}/${r}/${encodeURIComponent(text)}`;
   const cached = await cacheGet(cacheUrl);
@@ -231,12 +263,12 @@ async function synthesize(text, voiceId, rate = 1) {
   let { res, body } = await call(r);
   if (res.status === 400 && r !== 1) {
     rateUnsupported = true;
-    return synthesize(text, voiceId, rate);
+    return synthesize(text, voiceId, rate, store);
   }
   if (!res.ok) throw new Error(googleError(res.status, body));
   if (!body || !body.audioContent) throw new Error('Google вернул пустой ответ.');
   const blob = b64ToBlob(body.audioContent);
-  cachePut(cacheUrl, blob);
+  if (store) cachePut(cacheUrl, blob);
   return { blob, playRate: r === rate ? 1 : rate };
 }
 
@@ -257,7 +289,11 @@ function audioEl() {
 // Короткая тишина (WAV), чтобы «разблокировать» звук на iPhone первым касанием:
 // после этого фразы можно запускать и после загрузки из сети.
 function silentWavUrl() {
-  const n = 800;
+  return URL.createObjectURL(pcmWav(new Int16Array(800)));
+}
+
+function pcmWav(samples) {
+  const n = samples.length;
   const buf = new ArrayBuffer(44 + n * 2);
   const v = new DataView(buf);
   const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
@@ -265,7 +301,20 @@ function silentWavUrl() {
   v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
   w(36, 'data'); v.setUint32(40, n * 2, true);
-  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  samples.forEach((x, i) => v.setInt16(44 + i * 2, x, true));
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+// Короткие сигналы для урока без рук: на экран никто не смотрит, поэтому «слушаю» и «ошибка» слышно.
+const CUES = { listen: [660, 880], heard: [880], error: [440, 330] };
+function cueWav(kind) {
+  const len = 1600; // 0,1 с при 16 кГц
+  const notes = CUES[kind];
+  const out = new Int16Array(notes.length * len);
+  notes.forEach((f, k) => {
+    for (let i = 0; i < len; i++) out[k * len + i] = Math.sin((2 * Math.PI * f * i) / 16000) * Math.sin((Math.PI * i) / len) * 9000;
+  });
+  return pcmWav(out);
 }
 
 function installUnlock() {
@@ -300,8 +349,15 @@ function playBlob(blob, playRate, token) {
   });
 }
 
+// Воспроизведение, которое stopAll() завершает сразу (обычный playBlob после остановки так и остаётся ждать).
+let stopHook = null;
+function untilStopped(promise) {
+  return Promise.race([promise, new Promise((r) => { stopHook = r; })]);
+}
+
 function stopAll() {
   playToken++;
+  if (stopHook) { stopHook(); stopHook = null; }
   if (audio) { audio.pause(); audio.onended = null; }
   if (deviceSpeakAvailable()) speechSynthesis.cancel();
 }
@@ -360,6 +416,65 @@ export async function speakAndWait(text, lang = 'es-ES', opts = {}) {
     await new Promise((r) => setTimeout(r, 150));
   }
   return ok;
+}
+
+export async function playCue(kind) {
+  stopAll();
+  await untilStopped(playBlob(cueWav(kind), 1, playToken));
+}
+
+// Голос телефона: сказать кусок на его языке и дождаться конца. onend на iPhone приходит не всегда, поэтому есть предел.
+function deviceSayPart(part) {
+  if (!deviceSpeakAvailable()) return Promise.resolve();
+  const u = new SpeechSynthesisUtterance(speakable(part.text));
+  u.lang = part.lang === 'ru' ? 'ru-RU' : 'es-ES';
+  const v = part.lang === 'ru' ? speechSynthesis.getVoices().find((x) => /^ru/i.test(x.lang || '')) : currentVoice();
+  if (v) u.voice = v;
+  u.rate = voiceRate;
+  setAudioSession('playback');
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, 3000 + u.text.length * 150);
+    u.onend = u.onerror = () => { clearTimeout(t); resolve(); };
+    speechSynthesis.speak(u);
+  });
+}
+
+// Русская речь с испанскими вставками: каждый язык — своим произношением, голос один и тот же.
+// Возвращает true, если договорили до конца, и false, если остановили.
+export async function speakMixed(text) {
+  stopAll();
+  const token = playToken;
+  const parts = splitByLang(text).filter((p) => speakable(p.text));
+  const id = voiceFor();
+  const failed = {}; // язык, который Google не озвучил, — дальше голосом телефона
+  const jobs = [];
+  lastError = '';
+  const start = (i) => {
+    const p = parts[i];
+    if (!p || jobs[i] || !cloudOn() || failed[p.lang]) return;
+    jobs[i] = synthesize(speakable(p.text), p.lang === 'ru' ? russianVoiceName(id, cfg.main) : id, cfg.rate, false);
+    jobs[i].catch(() => {});
+  };
+  for (let i = 0; i < parts.length; i++) {
+    // Следующие куски готовим заранее, чтобы между языками не было пауз.
+    for (let k = i; k < i + 4; k++) start(k);
+    if (jobs[i]) {
+      try {
+        const { blob, playRate } = await untilStopped(jobs[i]) || {};
+        if (token !== playToken) return false;
+        await untilStopped(playBlob(blob, playRate, token));
+        if (token !== playToken) return false;
+        continue;
+      } catch (e) {
+        if (token !== playToken) return false;
+        lastError = e.message;
+        failed[parts[i].lang] = true;
+      }
+    }
+    await untilStopped(deviceSayPart(parts[i]));
+    if (token !== playToken) return false;
+  }
+  return true;
 }
 
 // Озвучить диалог: у каждого персонажа свой голос (первый — основной, второй — противоположный пол).

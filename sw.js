@@ -1,5 +1,5 @@
 // Service worker: кэш оболочки для офлайна. Версию бампать при изменении файлов.
-const CACHE = 'espanol-v48';
+const CACHE = 'espanol-v49';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/styles.css', './css/fonts.css',
   './fonts/unbounded-normal-cyrillic.woff2', './fonts/unbounded-normal-latin.woff2',
@@ -22,6 +22,7 @@ const SHELL = [
   './js/schemas.js', './js/session.js', './js/practice.js', './js/onboarding.js',
   './js/wordkey.js', './js/verbs.js', './js/sets.js', './js/drills.js',
   './js/freq.js', './js/curriculum.js', './js/placement.js', './js/stories.js', './js/phonetics.js', './js/voice.js', './js/photo.js', './js/notify.js', './js/textbook.js', './js/convo.js', './js/viewport.js',
+  './js/voicelesson.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 

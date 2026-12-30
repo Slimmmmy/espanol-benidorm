@@ -7,6 +7,8 @@ import { getSetting } from './db.js';
 import { similarity } from './util.js';
 
 const STT_URL = 'https://speech.googleapis.com/v1/speech:recognize';
+// Выбор языка из нескольких (alternativeLanguageCodes) есть только в этой версии API.
+const STT_MULTI_URL = 'https://speech.googleapis.com/v1p1beta1/speech:recognize';
 const RATE = 16000;
 
 // ── Чистые функции (покрыты тестами) ────────────────
@@ -51,7 +53,10 @@ export function rms(buf) {
 
 // Детектор речи по громкости: подстраивается под фоновый шум, ждёт речь, затем паузу.
 // push(уровень, мс) → 'wait' | 'speech' | 'done' | 'nospeech' | 'max'.
-export function createVad({ silenceMs = 1100, noSpeechMs = 7000, maxMs = 15000, minLevel = 0.012 } = {}) {
+// adaptive — фон меряется всё время, а не только в начале: вода или вытяжка, включённые посреди фразы, не считаются речью.
+export function createVad({ silenceMs = 1100, noSpeechMs = 7000, maxMs = 15000, minLevel = 0.012, adaptive = false } = {}) {
+  const recent = []; // [уровень, мс] за последние 3 с
+  let recentMs = 0;
   let t = 0;
   let floor = null;
   let calib = [];
@@ -63,8 +68,14 @@ export function createVad({ silenceMs = 1100, noSpeechMs = 7000, maxMs = 15000, 
     push(level, ms) {
       t += ms;
       if (t <= 300) { calib.push(level); return 'wait'; }
-      if (floor === null) floor = calib.length ? calib.reduce((a, b) => a + b, 0) / calib.length : 0;
-      const thr = Math.max(minLevel, floor * 2.5);
+      if (adaptive) {
+        recent.push([level, ms]);
+        recentMs += ms;
+        while (recentMs - recent[0][1] >= 3000) recentMs -= recent.shift()[1];
+        // Между слогами громкость падает до фона, поэтому минимум за 3 с — это фон, а не голос.
+        floor = Math.min(...recent.map((x) => x[0]), ...(t <= 3000 ? calib : []));
+      } else if (floor === null) floor = calib.length ? calib.reduce((a, b) => a + b, 0) / calib.length : 0;
+      const thr = Math.max(minLevel, floor * (adaptive ? 3 : 2.5));
       if (level > thr) { loud += ms; quietFor = 0; if (loud >= 120) spoke = true; } else { loud = 0; if (spoke) quietFor += ms; }
       if (t >= maxMs) return 'max';
       if (!spoke && t >= noSpeechMs) return 'nospeech';
@@ -75,9 +86,11 @@ export function createVad({ silenceMs = 1100, noSpeechMs = 7000, maxMs = 15000, 
 }
 
 // Запрос к Google Speech-to-Text. expected — ожидаемая фраза (подсказка распознавателю).
-export function buildSttRequest(b64, lang = 'es-ES', expected = '', model = 'latest_short') {
+// alt — другие возможные языки ответа: Google сам выберет, на каком говорили.
+export function buildSttRequest(b64, lang = 'es-ES', expected = '', model = 'latest_short', alt = []) {
   const config = { encoding: 'LINEAR16', sampleRateHertz: RATE, languageCode: lang, maxAlternatives: 3, enableAutomaticPunctuation: true };
   if (model) config.model = model;
+  if (alt.length) config.alternativeLanguageCodes = alt;
   if (expected) config.speechContexts = [{ phrases: [String(expected).slice(0, 100)] }];
   return { config, audio: { content: b64 } };
 }
@@ -105,6 +118,14 @@ const DEVICE_ERRORS = {
   network: 'Нет сети для распознавания речи.',
   aborted: 'Запись отменена.',
 };
+
+// Ошибка с кодом: урок голосом решает по нему, переспросить или встать на паузу.
+function asrError(message, code) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+const deviceError = (key) => asrError(DEVICE_ERRORS[key], key);
 
 export function googleSttError(status, body) {
   const reason = JSON.stringify(body || '');
@@ -143,8 +164,29 @@ function engineFor() {
   return google ? 'google' : (hasDeviceSR() ? 'device' : '');
 }
 
+// Google различает два языка в одном ответе, распознавание телефона — только один заданный.
+export const canMixLanguages = () => engineFor() === 'google';
+
 export function canRecognize() {
   return !!engineFor() || hasDeviceSR() || hasMic();
+}
+
+// Спросить доступ к микрофону заранее, пока человек ещё держит телефон в руках.
+export async function prepareMic() {
+  if (!inited) await initAsr().catch(() => {});
+  if (engineFor() !== 'google') return;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) {
+    throw deviceError(e && e.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture');
+  }
+  stream.getTracks().forEach((t) => t.stop());
+  setAudioSession('playback');
+}
+
+let cancelCurrent = null;
+// Прервать запись извне (пауза урока, уход с экрана).
+export function cancelRecognition() {
+  if (cancelCurrent) cancelCurrent();
 }
 
 // ── Панель «Слушаю» ──────────────────────────────────
@@ -186,7 +228,7 @@ export function setAudioSession(type) {
 }
 
 // ── Движок телефона ──────────────────────────────────
-function deviceRecognize(lang, { expected = '', title } = {}) {
+function deviceRecognize(lang, { expected = '', title, hint } = {}) {
   return new Promise((resolve, reject) => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     const r = new SR();
@@ -197,13 +239,14 @@ function deviceRecognize(lang, { expected = '', title } = {}) {
     let finalAlts = null;
     let interim = '';
     let settled = false;
-    const p = showPanel(title || 'Слушаю…', 'Говорите по-испански');
-    const finish = (fn, v) => { if (settled) return; settled = true; hidePanel(); setAudioSession('playback'); fn(v); };
+    const p = showPanel(title || 'Слушаю…', hint || 'Говорите по-испански');
+    const finish = (fn, v) => { if (settled) return; settled = true; cancelCurrent = null; hidePanel(); setAudioSession('playback'); fn(v); };
     if (p) {
       p.querySelector('.asr-done').onclick = () => r.stop();
-      p.querySelector('.asr-cancel').onclick = () => { r.abort(); finish(reject, new Error(DEVICE_ERRORS.aborted)); };
+      p.querySelector('.asr-cancel').onclick = () => cancelCurrent && cancelCurrent();
       p.querySelector('.asr-meter').classList.add('hidden');
     }
+    cancelCurrent = () => { r.abort(); finish(reject, deviceError('aborted')); };
     r.onresult = (e) => {
       interim = '';
       for (let i = e.resultIndex || 0; i < e.results.length; i++) {
@@ -215,14 +258,14 @@ function deviceRecognize(lang, { expected = '', title } = {}) {
       if (p) p.querySelector('.asr-text').textContent = interim || (finalAlts && finalAlts[0]) || '…';
       if (finalAlts) finish(resolve, pickBest(finalAlts, expected));
     };
-    r.onerror = (e) => finish(reject, new Error(DEVICE_ERRORS[e.error] || `Ошибка распознавания: ${e.error || 'неизвестно'}`));
+    r.onerror = (e) => finish(reject, asrError(DEVICE_ERRORS[e.error] || `Ошибка распознавания: ${e.error || 'неизвестно'}`, e.error || 'unknown'));
     r.onend = () => {
       if (finalAlts) finish(resolve, pickBest(finalAlts, expected));
       else if (interim.trim()) finish(resolve, interim.trim());
-      else finish(reject, new Error(DEVICE_ERRORS['no-speech']));
+      else finish(reject, deviceError('no-speech'));
     };
     setAudioSession('play-and-record');
-    try { r.start(); } catch (e) { finish(reject, new Error('Не удалось включить микрофон.')); }
+    try { r.start(); } catch (e) { finish(reject, asrError('Не удалось включить микрофон.', 'audio-capture')); }
   });
 }
 
@@ -237,37 +280,49 @@ function audioCtx() {
 // Свободная речь (сценка, чат): ученик подбирает слова, поэтому пауза в секунду — ещё не конец фразы.
 export const FREE_SPEECH = { silenceMs: 2200, noSpeechMs: 10000, maxMs: 40000 };
 
-async function recordUtterance({ title, expected = '' } = {}) {
+// vad — настройки детектора; trim — выбросить тишину до первого слова (распознавание платное по секундам).
+async function recordUtterance({ title, hint, expected = '', vad: vadOpts, trim = false } = {}) {
+  let cancelled = false;
+  cancelCurrent = () => { cancelled = true; };
   setAudioSession('play-and-record');
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
   } catch (e) {
     setAudioSession('playback');
-    throw new Error(e && e.name === 'NotAllowedError' ? DEVICE_ERRORS['not-allowed'] : 'Микрофон недоступен.');
+    cancelCurrent = null;
+    throw e && e.name === 'NotAllowedError' ? deviceError('not-allowed') : asrError('Микрофон недоступен.', 'audio-capture');
+  }
+  if (cancelled) {
+    cancelCurrent = null;
+    stream.getTracks().forEach((t) => t.stop());
+    setAudioSession('playback');
+    throw deviceError('aborted');
   }
   const ac = audioCtx();
   if (ac.state !== 'running') { try { await ac.resume(); } catch (e) { /* ниже проверим */ } }
   const src = ac.createMediaStreamSource(stream);
   const proc = ac.createScriptProcessor(4096, 1, 1);
   const chunks = [];
-  const vad = createVad(expected ? {} : FREE_SPEECH);
-  const p = showPanel(title || 'Слушаю…', 'Говорите по-испански — остановлюсь сам после паузы');
+  const vad = createVad(vadOpts || (expected ? {} : FREE_SPEECH));
+  const p = showPanel(title || 'Слушаю…', hint || 'Говорите по-испански — остановлюсь сам после паузы');
   if (p) p.querySelector('.asr-meter').classList.remove('hidden');
   return new Promise((resolve, reject) => {
     let done = false;
     const stop = (fn, v) => {
       if (done) return;
       done = true;
+      cancelCurrent = null;
       proc.onaudioprocess = null;
       try { src.disconnect(); proc.disconnect(); } catch (e) { /* уже отключено */ }
       stream.getTracks().forEach((t) => t.stop());
       setAudioSession('playback');
       fn(v);
     };
+    cancelCurrent = () => { hidePanel(); stop(reject, deviceError('aborted')); };
     if (p) {
-      p.querySelector('.asr-done').onclick = () => (vad.spoke || chunks.length > 8 ? stop(resolve, chunks) : stop(reject, new Error(DEVICE_ERRORS['no-speech'])));
-      p.querySelector('.asr-cancel').onclick = () => { hidePanel(); stop(reject, new Error(DEVICE_ERRORS.aborted)); };
+      p.querySelector('.asr-done').onclick = () => (vad.spoke || chunks.length > 8 ? stop(resolve, chunks) : stop(reject, deviceError('no-speech')));
+      p.querySelector('.asr-cancel').onclick = () => cancelCurrent && cancelCurrent();
     }
     proc.onaudioprocess = (ev) => {
       const data = ev.inputBuffer.getChannelData(0);
@@ -277,9 +332,11 @@ async function recordUtterance({ title, expected = '' } = {}) {
         p.querySelector('.asr-meter span').style.width = `${Math.min(100, Math.round(level * 900))}%`;
         if (vad.spoke) p.querySelector('.asr-text').textContent = 'Слышу вас… сделайте паузу, когда закончите';
       }
-      const st = vad.push(level, (data.length / ac.sampleRate) * 1000);
+      const ms = (data.length / ac.sampleRate) * 1000;
+      const st = vad.push(level, ms);
+      if (trim && !vad.spoke) while (chunks.length * ms > 1000) chunks.shift();
       if (st === 'done' || st === 'max') stop(resolve, chunks);
-      else if (st === 'nospeech') { hidePanel(); stop(reject, new Error(DEVICE_ERRORS['no-speech'])); }
+      else if (st === 'nospeech') { hidePanel(); stop(reject, deviceError('no-speech')); }
     };
     src.connect(proc);
     proc.connect(ac.destination);
@@ -296,33 +353,39 @@ async function googleRecognize(lang, opts = {}) {
   const p = showPanel('Распознаю…', '');
   if (p) p.querySelector('.asr-meter').classList.add('hidden');
   try {
-    const call = async (model) => {
+    const call = async (model, alt = []) => {
       let res;
       try {
-        res = await fetch(`${STT_URL}?key=${encodeURIComponent(asrCfg.key)}`, {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(buildSttRequest(b64, lang, opts.expected, model)),
+        res = await fetch(`${alt.length ? STT_MULTI_URL : STT_URL}?key=${encodeURIComponent(asrCfg.key)}`, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(buildSttRequest(b64, lang, opts.expected, model, alt)),
         });
-      } catch (e) { throw new Error('Нет сети для распознавания речи.'); }
+      } catch (e) { throw deviceError('network'); }
       let body = null;
       try { body = await res.json(); } catch (e) { /* пусто */ }
       return { res, body };
     };
-    let { res, body } = await call(opts.expected ? 'latest_short' : 'latest_long');
+    let res = null;
+    let body = null;
+    // Ответ на одном из двух языков; если этот режим не принят — обычное распознавание на основном языке.
+    if (opts.alt && opts.alt.length) ({ res, body } = await call('command_and_search', opts.alt));
+    if (!res || res.status === 400) ({ res, body } = await call(opts.expected ? 'latest_short' : 'latest_long'));
     if (res.status === 400 && /model/i.test(JSON.stringify(body || ''))) ({ res, body } = await call(''));
     if (!res.ok) {
       const msg = googleSttError(res.status, body);
       if (res.status === 403 || res.status === 400) googleBlocked = msg;
-      throw new Error(hasDeviceSR() ? `${msg} Переключаюсь на распознавание телефона — скажите ещё раз.` : msg);
+      const sw = googleBlocked && hasDeviceSR();
+      throw asrError(hasDeviceSR() ? `${msg} Переключаюсь на распознавание телефона — скажите ещё раз.` : msg, sw ? 'switched' : 'google');
     }
     const text = sttText(body, opts.expected);
-    if (!text) throw new Error('Не разобрал слова. Скажите ещё раз чуть громче и ближе к телефону.');
+    if (!text) throw asrError('Не разобрал слова. Скажите ещё раз чуть громче и ближе к телефону.', 'unclear');
     return text;
   } finally {
     hidePanel();
   }
 }
 
-// Распознать одну фразу. opts.expected — ожидаемая фраза (точнее распознаётся), opts.title — заголовок панели.
+// Распознать одну фразу. opts.expected — ожидаемая фраза (точнее распознаётся), opts.title и opts.hint — текст панели,
+// opts.alt — другие возможные языки ответа (только Google).
 export async function recognizeOnce(lang = 'es-ES', opts = {}) {
   if (!inited) await initAsr().catch(() => {});
   const engine = engineFor();

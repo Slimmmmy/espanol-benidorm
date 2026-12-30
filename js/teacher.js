@@ -14,6 +14,7 @@ import { getSetting, setSetting, getVocab, putWord } from './db.js';
 import { newCard } from './srs.js';
 import { speak } from './tts.js';
 import { icon } from './icons.js';
+import { openVoiceLesson, voiceLessonState } from './voicelesson.js';
 
 let busy = false;
 let lesson = null;   // текущие упражнения
@@ -41,6 +42,17 @@ const say = (text) => `<button type="button" class="tb-say" data-say="${e(text)}
 const para = (t) => e(t).split(/\n+/).map((x) => `<p>${x}</p>`).join('');
 function wireSay(root) {
   root.querySelectorAll('[data-say]').forEach((b) => { b.onclick = () => speak(b.dataset.say).catch(() => {}); });
+}
+
+// Урок голосом поверх экрана учебника; «назад» — к теории этого же урока.
+const voiceLabel = (step) => (voiceLessonState(step.id) ? 'Продолжить урок голосом' : 'Урок голосом');
+function startVoice(container, step) {
+  current = null; // теория, которая ещё пишется, не должна нарисоваться поверх
+  openVoiceLesson(container, step, {
+    label: stepLabel(step),
+    onTheory: () => (busy ? renderToc(container) : openStep(container, step)),
+    onToc: () => renderToc(container),
+  });
 }
 
 // ── Оглавление ───────────────────────────────────────────
@@ -77,7 +89,8 @@ async function renderToc(container) {
       <div class="tb-bar"><span style="width:${Math.round((passedLessons / LESSON_COUNT) * 100)}%"></span></div>
       <div class="daily-progress">Пройдено уроков: ${passedLessons} из ${LESSON_COUNT}</div>
     </div>
-    ${next ? `<button id="tb-next" class="big">${icon('play', 'ic ic-sm')} ${e(stepLabel(next))}: ${e(next.title)}</button>`
+    ${next ? `<button id="tb-next" class="big">${icon('play', 'ic ic-sm')} ${e(stepLabel(next))}: ${e(next.title)}</button>
+      <button id="tb-voice" class="ghost wide">${icon('mic', 'ic ic-sm')} ${voiceLabel(next)}</button>`
       : '<p class="status">🎉 Учебник пройден! Повторяйте любые уроки — упражнения каждый раз новые.</p>'}
     ${start !== 'l1' && !tb.done.l1 ? `<p class="status">Начали с урока ${lessonNum(stepById(start))} по уровню. Предыдущие уроки открыты — пройдите их для повторения. <a href="#" id="tb-from1">Начать с урока 1</a></p>` : ''}
     ${units}
@@ -87,7 +100,10 @@ async function renderToc(container) {
     </details>
     <p id="tch-status" class="status" role="status"></p>`;
 
-  if (next) container.querySelector('#tb-next').onclick = () => openStep(container, next);
+  if (next) {
+    container.querySelector('#tb-next').onclick = () => openStep(container, next);
+    container.querySelector('#tb-voice').onclick = () => startVoice(container, next);
+  }
   container.querySelectorAll('[data-step]').forEach((b) => { b.onclick = () => openStep(container, stepById(b.dataset.step)); });
   const from1 = container.querySelector('#tb-from1');
   if (from1) from1.onclick = async (ev) => { ev.preventDefault(); await setSetting('textbook', { ...tb, start: 'l1', updatedAt: Date.now() }); renderToc(container); };
@@ -162,7 +178,8 @@ async function openStep(container, step, { refresh = false } = {}) {
   const head = `<p class="tb-kicker">${e(stepLabel(step))} · ${e(step.level)} · Unidad ${step.unit}</p>
     <h1>${e(step.title)}</h1>
     <p class="tb-es tb-sub">${e(step.es)}</p>
-    <div class="study-card"><div class="word-ex">🎯 ${e(step.goal)}</div></div>`;
+    <div class="study-card"><div class="word-ex">🎯 ${e(step.goal)}</div></div>
+    <button type="button" id="tb-voice" class="ghost wide">${icon('mic', 'ic ic-sm')} ${voiceLabel(step)}</button>`;
 
   if (step.kind === 'repaso') {
     const tb = await getTextbook();
@@ -175,11 +192,13 @@ async function openStep(container, step, { refresh = false } = {}) {
       <p id="tch-status" class="status" role="status"></p>`;
     container.querySelectorAll('[data-step]').forEach((b) => { b.onclick = () => openStep(container, stepById(b.dataset.step)); });
     container.querySelector('#tb-ex').onclick = () => startExercises(container, step, null);
+    container.querySelector('#tb-voice').onclick = () => startVoice(container, step);
     container.querySelector('#tb-toc').onclick = () => renderToc(container);
     return;
   }
 
   container.innerHTML = `${head}<div id="tb-theory"><p class="status" id="tch-status" role="status"></p></div>`;
+  container.querySelector('#tb-voice').onclick = () => startVoice(container, step);
   let theory = refresh ? null : await getSetting(theoryKey(step.id));
   if (!refresh && !isTheoryComplete(theory) && draft && draft.id === step.id) theory = draft.theory;
   if (!theory) {
