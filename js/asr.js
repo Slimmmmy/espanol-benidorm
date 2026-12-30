@@ -171,14 +171,22 @@ export function canRecognize() {
   return !!engineFor() || hasDeviceSR() || hasMic();
 }
 
+// Единственный вход к микрофону. Режим переключаем ДО запроса: пока он 'playback' (так его оставляет любая озвучка),
+// iPhone отказывает в микрофоне с InvalidStateError, хотя доступ разрешён.
+async function openMic(audio) {
+  setAudioSession('play-and-record');
+  try { return await navigator.mediaDevices.getUserMedia({ audio }); } catch (e) {
+    setAudioSession('playback');
+    if (e && e.name === 'NotAllowedError') throw deviceError('not-allowed');
+    throw asrError(`${DEVICE_ERRORS['audio-capture']}${e && e.name ? ` (${e.name})` : ''}`, 'audio-capture');
+  }
+}
+
 // Спросить доступ к микрофону заранее, пока человек ещё держит телефон в руках.
 export async function prepareMic() {
   if (!inited) await initAsr().catch(() => {});
   if (engineFor() !== 'google') return;
-  let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) {
-    throw deviceError(e && e.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture');
-  }
+  const stream = await openMic(true);
   stream.getTracks().forEach((t) => t.stop());
   setAudioSession('playback');
 }
@@ -284,14 +292,12 @@ export const FREE_SPEECH = { silenceMs: 2200, noSpeechMs: 10000, maxMs: 40000 };
 async function recordUtterance({ title, hint, expected = '', vad: vadOpts, trim = false } = {}) {
   let cancelled = false;
   cancelCurrent = () => { cancelled = true; };
-  setAudioSession('play-and-record');
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    stream = await openMic({ echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 });
   } catch (e) {
-    setAudioSession('playback');
     cancelCurrent = null;
-    throw e && e.name === 'NotAllowedError' ? deviceError('not-allowed') : asrError('Микрофон недоступен.', 'audio-capture');
+    throw e;
   }
   if (cancelled) {
     cancelCurrent = null;
