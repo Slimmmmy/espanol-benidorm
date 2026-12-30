@@ -1,6 +1,6 @@
 import { getSetting } from './db.js';
 import { extractJson, dropUnfinished, recentMessages } from './util.js';
-import { WORD_ENRICH_SYSTEM, DIALOGUE_SYSTEM, GRAMMAR_SYSTEM, SPEECH_COACH_SYSTEM, DAILY_WORDS_SYSTEM, LESSON_GEN_SYSTEM, LESSON_REVIEW_SYSTEM, COURSE_GEN_SYSTEM, CHAT_TUTOR_SYSTEM, ASSIGNMENT_GEN_SYSTEM, ASSIGNMENT_CHECK_SYSTEM, MEMORY_EXTRACT_SYSTEM, VOICE_COACH_HINT, ROLEPLAY_SYSTEM, ROLEPLAY_DEBRIEF_SYSTEM, READER_SYSTEM, READER_QA_SYSTEM, CAPTURE_SYSTEM, LESSON_VERIFY_SYSTEM, TEXTBOOK_THEORY_SYSTEM, TEXTBOOK_EXERCISES_SYSTEM, TEXTBOOK_ASK_SYSTEM, CONVO_REVIEW_SYSTEM } from './prompts.js';
+import { WORD_ENRICH_SYSTEM, DIALOGUE_SYSTEM, GRAMMAR_SYSTEM, SPEECH_COACH_SYSTEM, DAILY_WORDS_SYSTEM, LESSON_GEN_SYSTEM, LESSON_REVIEW_SYSTEM, COURSE_GEN_SYSTEM, CHAT_TUTOR_SYSTEM, ASSIGNMENT_GEN_SYSTEM, ASSIGNMENT_CHECK_SYSTEM, MEMORY_EXTRACT_SYSTEM, VOICE_COACH_HINT, ROLEPLAY_SYSTEM, ROLEPLAY_DEBRIEF_SYSTEM, READER_SYSTEM, READER_QA_SYSTEM, CAPTURE_SYSTEM, LESSON_VERIFY_SYSTEM, TEXTBOOK_THEORY_SYSTEM, TEXTBOOK_EXERCISES_SYSTEM, TEXTBOOK_ASK_SYSTEM, CONVO_REVIEW_SYSTEM, VOICE_LESSON_SYSTEM } from './prompts.js';
 import * as S from './schemas.js';
 import { topicsForLevel } from './curriculum.js';
 import { STORY_SYSTEM } from './prompts.js';
@@ -321,6 +321,23 @@ export async function askAboutLesson(brief, question, history = []) {
     maxTokens: 1200,
   });
   return parseReply(text);
+}
+
+// Урок голосом: следующая реплика учителя. Начало запроса не меняется весь урок — работает кэш промпта.
+export const VOICE_LESSON_START = '(Начни урок: одной фразой скажи, о чём он, и сразу переходи к первому пункту.)';
+const ONE_LANG_NOTE = 'Важно: распознавание сейчас понимает только один язык, указанный в "listen". Русские слова в испанском ответе придут искажёнными: на бессмыслицу переспроси. Раз в пункт спрашивай по-русски, всё ли понятно, и ставь "listen": "ru".';
+export async function voiceLessonTurn(brief, profile, history, { oneLang = false } = {}) {
+  const text = await callClaude({
+    system: `${VOICE_LESSON_SYSTEM}\n\n${brief}\n\nПрофиль ученика: ${JSON.stringify(profile)}${oneLang ? `\n\n${ONE_LANG_NOTE}` : ''}`,
+    schema: S.VOICE_LESSON,
+    messages: recentMessages([{ role: 'user', content: VOICE_LESSON_START }, ...(history || [])], 80, 20),
+    maxTokens: 900,
+    tier: 'chat',
+    cache: true,
+  });
+  const r = parseReply(text);
+  if (!r || !String(r.say || '').trim()) throw new Error(CUT_ERROR);
+  return r;
 }
 
 export async function generateCourse(profile, goal) {

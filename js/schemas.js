@@ -57,6 +57,16 @@ export const LESSON_VERIFY = obj({
   exercises: arr(obj({ ok: bool, answer: int, expected: str, note: str })),
 });
 
+// Урок голосом: одна реплика учителя. Сначала оценка прошлого ответа, потом сама речь.
+export const VOICE_LESSON = obj({
+  check: { type: 'string', enum: ['none', 'correct', 'wrong'] },
+  mistake: obj({ wrong: str, right: str, topic: topicOrNone }),
+  point: int,
+  say: str,
+  listen: { type: 'string', enum: ['es', 'ru'] },
+  end: bool,
+});
+
 export const COURSE_GEN = obj({ units: arr(obj({ title: str, topic: str })) });
 
 export const ASSIGNMENT_GEN = obj({ text: str, topic: str });
