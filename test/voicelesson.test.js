@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { splitByLang, speakable, russianVoiceName, normalizeParts, isChoppy } from '../js/tts.js';
-import { createVad, buildSttRequest } from '../js/asr.js';
+import { createVad } from '../js/asr.js';
 import { newLesson, addAnswer, applyTurn, isLessonPassed, sayHtml, questionPart, packLesson, unpackLesson, WRAP_AFTER } from '../js/voicelesson.js';
 
 const STEP = { id: 'l1', title: 'ser', topic: 'ser и estar', points: ['а', 'б', 'в'] };
@@ -25,9 +25,19 @@ test('russianVoiceName: тот же голос Chirp, иначе голос то
   assert.equal(russianVoiceName('', 'f'), 'ru-RU-Chirp3-HD-Kore');
 });
 
-test('buildSttRequest: второй язык ответа', () => {
-  assert.deepEqual(buildSttRequest('x', 'es-ES', '', 'command_and_search', ['ru-RU']).config.alternativeLanguageCodes, ['ru-RU']);
-  assert.equal(buildSttRequest('x').config.alternativeLanguageCodes, undefined);
+test('ответ расслышан на двух языках: учитель видит оба, на экране тот, который он понял', () => {
+  const l = newLesson(STEP);
+  applyTurn(l, turn());
+  addAnswer(l, { es: 'muy bien', ru: 'мой Бен' });
+  assert.equal(l.history.at(-1).content, '[es] muy bien\n[ru] мой Бен');
+  assert.equal(l.history.at(-1).text, 'muy bien');
+  applyTurn(l, turn({ heard: 'es', check: 'correct' }));
+  addAnswer(l, { es: 'ni es naio', ru: 'не знаю' });
+  applyTurn(l, turn({ heard: 'ru' }));
+  assert.deepEqual(l.history.filter((m) => m.role === 'user').map((m) => m.text), ['muy bien', 'не знаю']);
+  assert.equal(l.history[3].content, '[es] ni es naio\n[ru] не знаю'); // история запроса не меняется: кэш
+  addAnswer(l, { es: '', ru: 'повтори' });
+  assert.equal(l.history.at(-1).content, 'повтори');
 });
 
 test('VAD adaptive: вода, включённая посреди записи, не считается речью', () => {
@@ -46,11 +56,11 @@ test('applyTurn: счёт, ошибки и пункт плана', () => {
   const l = newLesson(STEP);
   assert.equal(applyTurn(l, turn({ check: 'correct' })), null); // первая реплика — оценивать нечего
   assert.equal(l.answers, 0);
-  addAnswer(l, 'yo es Nik');
+  addAnswer(l, { es: 'yo es Nik' });
   const m = applyTurn(l, turn({ check: 'wrong', point: 9, mistake: { wrong: 'yo es Nik', right: 'Soy Nik', topic: '' } }));
   assert.deepEqual(m, { wrong: 'yo es Nik', right: 'Soy Nik', topic: 'ser и estar' });
   assert.equal(l.point, 3);
-  addAnswer(l, 'а почему');
+  addAnswer(l, { ru: 'а почему' });
   applyTurn(l, turn({ point: 1 }));
   assert.deepEqual([l.answers, l.correct, l.point], [1, 0, 3]);
 });
@@ -66,7 +76,7 @@ test('isLessonPassed: нужен конец урока, весь план и 70%
 
 test('addAnswer: в долгом уроке просим подводить итог, на экране пометки нет', () => {
   const l = newLesson(STEP);
-  for (let i = 0; i < WRAP_AFTER; i++) addAnswer(l, 'sí');
+  for (let i = 0; i < WRAP_AFTER; i++) addAnswer(l, { es: 'sí' });
   assert.equal(l.history[0].content, 'sí');
   assert.match(l.history.at(-1).content, /подведи итог/);
   assert.equal(l.history.at(-1).text, 'sí');
@@ -98,7 +108,7 @@ test('пауза: вопрос — последняя русская фраза;
   assert.equal(questionPart([es('b')]), 0);
   const l = newLesson({ ...STEP, id: 'l16' });
   applyTurn(l, turn());
-  addAnswer(l, 'muy bien');
+  addAnswer(l, { es: 'muy bien' });
   l.part = 1;
   const back = unpackLesson(JSON.parse(JSON.stringify(packLesson(l))));
   assert.deepEqual([back.history, back.part, back.step.id], [l.history, 1, 'l16']);

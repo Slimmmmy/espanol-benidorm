@@ -30,14 +30,20 @@ export function newLesson(step) {
 }
 
 // Ответ ученика → сообщение истории. Пометка про время хранится в самом сообщении, чтобы история не менялась задним числом.
-export function addAnswer(l, text) {
+// heard — что расслышано: { es, ru }. Одна запись распознана на обоих языках; какой вариант настоящий, решает учитель: он знает вопрос.
+export function addAnswer(l, heard, listen = 'es') {
+  const { es = '', ru = '' } = heard;
+  const text = (listen === 'ru' ? ru || es : es || ru);
+  const said = es && ru ? `[es] ${es}\n[ru] ${ru}` : text;
   const n = l.history.filter((m) => m.role === 'user').length + 1;
-  l.history.push({ role: 'user', text, content: n >= WRAP_AFTER ? text + WRAP_NOTE : text });
+  l.history.push({ role: 'user', text, heard: { es, ru }, content: n >= WRAP_AFTER ? said + WRAP_NOTE : said });
 }
 
 // Реплика учителя → счёт, пункт плана. Возвращает ошибку для журнала (или null).
 export function applyTurn(l, r) {
   const answered = l.history.length > 0;
+  const said = l.history[l.history.length - 1];
+  if (said && said.heard && said.heard[r.heard]) said.text = said.heard[r.heard]; // на экране — тот вариант, который понял учитель
   l.history.push({ role: 'assistant', content: JSON.stringify(r), say: normalizeParts(r.say), listen: r.listen === 'ru' ? 'ru' : 'es' });
   l.part = 0;
   l.point = Math.max(l.point, Math.min(l.step.points.length, Number(r.point) || 0));
@@ -184,35 +190,35 @@ async function nextTurn(alive) {
 
 const sayRu = (text) => speakParts([{ lang: 'ru', text }]);
 
-// Слушаем, пока не будет ответа. Возвращает текст или '' (урок на паузе).
+// Слушаем, пока не будет ответа. Возвращает { es, ru } или null (урок на паузе).
 async function hear(alive, listen) {
   let misses = 0;
   while (alive()) {
     setPhase('listen');
     await playCue('listen');
-    if (!alive()) return '';
+    if (!alive()) return null;
     try {
-      const text = await recognizeOnce(listen === 'ru' ? 'ru-RU' : 'es-ES', {
-        title: 'Слушаю…', hint: canMixLanguages() ? 'По-испански или вопрос по-русски' : (listen === 'ru' ? 'Сейчас по-русски' : 'Сейчас по-испански'), alt: [listen === 'ru' ? 'es-ES' : 'ru-RU'], vad: LISTEN, trim: true,
+      const got = await recognizeOnce(listen === 'ru' ? 'ru-RU' : 'es-ES', {
+        title: 'Слушаю…', hint: canMixLanguages() ? 'По-испански или вопрос по-русски' : (listen === 'ru' ? 'Сейчас по-русски' : 'Сейчас по-испански'), alt: listen === 'ru' ? 'es-ES' : 'ru-RU', vad: LISTEN, trim: true,
       });
       if (alive()) await playCue('heard');
-      return text;
+      return { es: got['es-ES'] || '', ru: got['ru-RU'] || '' };
     } catch (err) {
-      if (!alive()) return '';
-      if (err.code === 'aborted') { pause(); return ''; }
+      if (!alive()) return null;
+      if (err.code === 'aborted') { pause(); return null; }
       const retry = ['no-speech', 'unclear', 'switched'].includes(err.code);
-      if (!retry) { await playCue('error'); if (alive()) pause(err.message); return ''; }
+      if (!retry) { await playCue('error'); if (alive()) pause(err.message); return null; }
       if (err.code !== 'switched') misses++;
       setPhase('say');
       if (misses >= MAX_MISSES) {
         await sayRu('Тебя не слышно. Ставлю урок на паузу.');
         if (alive()) pause(err.message);
-        return '';
+        return null;
       }
       await sayRu(err.code === 'no-speech' ? 'Я слушаю. Если не знаешь, так и скажи.' : 'Плохо слышно. Скажи ещё раз, пожалуйста.');
     }
   }
-  return '';
+  return null;
 }
 
 async function loop() {
@@ -248,9 +254,9 @@ async function loop() {
     const micErr = asrStatus().blocked;
     q('#vl-warn').textContent = [voiceErr && `Говорит голос телефона: ${voiceErr}`, micErr && `Речь распознаёт телефон: ${micErr}`].filter(Boolean).join(' ');
     if (L.ended) { await finish(); return; }
-    const text = await hear(alive, last.listen);
-    if (!alive() || !text) return;
-    addAnswer(L, text);
+    const heard = await hear(alive, last.listen);
+    if (!alive() || !heard) return;
+    addAnswer(L, heard, last.listen);
     save();
     paint();
   }

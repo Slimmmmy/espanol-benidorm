@@ -59,6 +59,7 @@ export const LESSON_VERIFY = obj({
 
 // Урок голосом: одна реплика учителя. Сначала оценка прошлого ответа, потом сама речь.
 export const VOICE_LESSON = obj({
+  heard: { type: 'string', enum: ['es', 'ru', 'none'] },
   check: { type: 'string', enum: ['none', 'correct', 'wrong'] },
   mistake: obj({ wrong: str, right: str, topic: topicOrNone }),
   point: int,
