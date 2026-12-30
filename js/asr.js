@@ -7,8 +7,6 @@ import { getSetting } from './db.js';
 import { similarity } from './util.js';
 
 const STT_URL = 'https://speech.googleapis.com/v1/speech:recognize';
-// Выбор языка из нескольких (alternativeLanguageCodes) есть только в этой версии API.
-const STT_MULTI_URL = 'https://speech.googleapis.com/v1p1beta1/speech:recognize';
 const RATE = 16000;
 
 // ── Чистые функции (покрыты тестами) ────────────────
@@ -86,11 +84,9 @@ export function createVad({ silenceMs = 1100, noSpeechMs = 7000, maxMs = 15000, 
 }
 
 // Запрос к Google Speech-to-Text. expected — ожидаемая фраза (подсказка распознавателю).
-// alt — другие возможные языки ответа: Google сам выберет, на каком говорили.
-export function buildSttRequest(b64, lang = 'es-ES', expected = '', model = 'latest_short', alt = []) {
+export function buildSttRequest(b64, lang = 'es-ES', expected = '', model = 'latest_short') {
   const config = { encoding: 'LINEAR16', sampleRateHertz: RATE, languageCode: lang, maxAlternatives: 3, enableAutomaticPunctuation: true };
   if (model) config.model = model;
-  if (alt.length) config.alternativeLanguageCodes = alt;
   if (expected) config.speechContexts = [{ phrases: [String(expected).slice(0, 100)] }];
   return { config, audio: { content: b64 } };
 }
@@ -164,7 +160,7 @@ function engineFor() {
   return google ? 'google' : (hasDeviceSR() ? 'device' : '');
 }
 
-// Google различает два языка в одном ответе, распознавание телефона — только один заданный.
+// Google распознаёт одну запись сразу на двух языках, распознавание телефона — только на одном заданном.
 export const canMixLanguages = () => engineFor() === 'google';
 
 export function canRecognize() {
@@ -359,23 +355,22 @@ async function googleRecognize(lang, opts = {}) {
   const p = showPanel('Распознаю…', '');
   if (p) p.querySelector('.asr-meter').classList.add('hidden');
   try {
-    const call = async (model, alt = []) => {
+    const call = async (code, model) => {
       let res;
       try {
-        res = await fetch(`${alt.length ? STT_MULTI_URL : STT_URL}?key=${encodeURIComponent(asrCfg.key)}`, {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(buildSttRequest(b64, lang, opts.expected, model, alt)),
+        res = await fetch(`${STT_URL}?key=${encodeURIComponent(asrCfg.key)}`, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(buildSttRequest(b64, code, opts.expected, model)),
         });
       } catch (e) { throw deviceError('network'); }
       let body = null;
       try { body = await res.json(); } catch (e) { /* пусто */ }
       return { res, body };
     };
-    let res = null;
-    let body = null;
-    // Ответ на одном из двух языков; если этот режим не принят — обычное распознавание на основном языке.
-    if (opts.alt && opts.alt.length) ({ res, body } = await call('command_and_search', opts.alt));
-    if (!res || res.status === 400) ({ res, body } = await call(opts.expected ? 'latest_short' : 'latest_long'));
-    if (res.status === 400 && /model/i.test(JSON.stringify(body || ''))) ({ res, body } = await call(''));
+    // Язык короткого ответа Google сам угадывает плохо («muy bien» → «мой Бен»), поэтому ту же запись
+    // отдельно распознаём и на втором языке, а выбирает тот, кто знает вопрос. Сбой второго запроса не мешает.
+    const other = opts.alt ? call(opts.alt, 'latest_long').then((r) => (r.res.ok ? sttText(r.body) : '')).catch(() => '') : null;
+    let { res, body } = await call(lang, opts.expected ? 'latest_short' : 'latest_long');
+    if (res.status === 400 && /model/i.test(JSON.stringify(body || ''))) ({ res, body } = await call(lang, ''));
     if (!res.ok) {
       const msg = googleSttError(res.status, body);
       if (res.status === 403 || res.status === 400) googleBlocked = msg;
@@ -383,6 +378,10 @@ async function googleRecognize(lang, opts = {}) {
       throw asrError(hasDeviceSR() ? `${msg} Переключаюсь на распознавание телефона — скажите ещё раз.` : msg, sw ? 'switched' : 'google');
     }
     const text = sttText(body, opts.expected);
+    if (other) {
+      const heard = { [lang]: text, [opts.alt]: await other };
+      if (heard[lang] || heard[opts.alt]) return heard;
+    }
     if (!text) throw asrError('Не разобрал слова. Скажите ещё раз чуть громче и ближе к телефону.', 'unclear');
     return text;
   } finally {
@@ -391,12 +390,14 @@ async function googleRecognize(lang, opts = {}) {
 }
 
 // Распознать одну фразу. opts.expected — ожидаемая фраза (точнее распознаётся), opts.title и opts.hint — текст панели,
-// opts.alt — другие возможные языки ответа (только Google).
+// opts.alt — второй возможный язык ответа: тогда вернётся не текст, а { язык: текст } (телефон даёт только основной).
 export async function recognizeOnce(lang = 'es-ES', opts = {}) {
   if (!inited) await initAsr().catch(() => {});
   const engine = engineFor();
   if (!engine) throw new Error('Распознавание речи недоступно в этом браузере.');
   lastEngine = engine;
-  return engine === 'google' ? googleRecognize(lang, opts) : deviceRecognize(lang, opts);
+  if (engine === 'google') return googleRecognize(lang, opts);
+  const text = await deviceRecognize(lang, opts);
+  return opts.alt ? { [lang]: text } : text;
 }
 
