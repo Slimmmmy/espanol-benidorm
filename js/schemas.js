@@ -62,7 +62,7 @@ export const VOICE_LESSON = obj({
   check: { type: 'string', enum: ['none', 'correct', 'wrong'] },
   mistake: obj({ wrong: str, right: str, topic: topicOrNone }),
   point: int,
-  say: str,
+  say: arr(obj({ lang: { type: 'string', enum: ['ru', 'es'] }, text: str })),
   listen: { type: 'string', enum: ['es', 'ru'] },
   end: bool,
 });

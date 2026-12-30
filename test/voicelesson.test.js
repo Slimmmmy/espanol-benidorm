@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitByLang, speakable, russianVoiceName } from '../js/tts.js';
+import { splitByLang, speakable, russianVoiceName, normalizeParts, isChoppy } from '../js/tts.js';
 import { createVad, buildSttRequest } from '../js/asr.js';
-import { newLesson, addAnswer, applyTurn, isLessonPassed, sayHtml, WRAP_AFTER } from '../js/voicelesson.js';
+import { newLesson, addAnswer, applyTurn, isLessonPassed, sayHtml, questionPart, packLesson, unpackLesson, WRAP_AFTER } from '../js/voicelesson.js';
 
 const STEP = { id: 'l1', title: 'ser', topic: 'ser и estar', points: ['а', 'б', 'в'] };
-const turn = (o) => ({ check: 'none', mistake: { wrong: '', right: '', topic: '' }, point: 1, say: 'Скажи.', listen: 'es', end: false, ...o });
+const turn = (o) => ({ check: 'none', mistake: { wrong: '', right: '', topic: '' }, point: 1, say: [{ lang: 'ru', text: 'Скажи.' }], listen: 'es', end: false, ...o });
 
 test('splitByLang: кириллица и латиница — разными кусками, текст не теряется', () => {
   const s = 'Скажи так: «¿Dónde está la playa?» Теперь ты: окончание -amos.';
@@ -73,5 +73,35 @@ test('addAnswer: в долгом уроке просим подводить ит
 });
 
 test('sayHtml: испанское помечено, HTML экранирован', () => {
-  assert.equal(sayHtml('Это soy <b>'), 'Это <span class="tb-es" lang="es">soy &lt;b&gt;</span>');
+  assert.equal(sayHtml([{ lang: 'ru', text: 'Это.' }, { lang: 'es', text: 'Soy <b>.' }]), 'Это. <span class="tb-es" lang="es">Soy &lt;b&gt;.</span>');
+});
+
+const ru = (text) => ({ lang: 'ru', text });
+const es = (text) => ({ lang: 'es', text });
+
+test('normalizeParts: законченные фразы, соседние на одном языке склеены', () => {
+  assert.deepEqual(normalizeParts([ru('есть два слова:'), es('muy'), es('mucho'), ru('Первое не меняется'), ru('Теперь ты.')]),
+    [ru('Есть два слова.'), es('Muy. Mucho.'), ru('Первое не меняется. Теперь ты.')]);
+  assert.deepEqual(normalizeParts([ru('Нe меняется'), es('сuando')]), [ru('Не меняется.'), es('Cuando.')]); // буквы чужого алфавита
+  assert.deepEqual(normalizeParts([ru(' — '), null]), []);
+});
+
+test('isChoppy: ловит смешанные фразы и обрывки', () => {
+  assert.equal(isChoppy([ru('Muy ставим перед прилагательным: muy caro, а mucho — нет.')]), true);
+  assert.equal(isChoppy([es('Muy caro'), ru('а не'), es('mucho caro')]), true);
+  assert.equal(isChoppy([ru('Есть два слова.'), es('Muy. Mucho.'), ru('Верно!')]), false);
+  assert.equal(isChoppy([ru('Hola, buenos días.')]), true); // язык указан неверно
+});
+
+test('пауза: вопрос — последняя русская фраза; урок переживает перезапуск', () => {
+  assert.equal(questionPart([ru('а'), es('b'), ru('Скажи.'), es('c')]), 2);
+  assert.equal(questionPart([es('b')]), 0);
+  const l = newLesson({ ...STEP, id: 'l16' });
+  applyTurn(l, turn());
+  addAnswer(l, 'muy bien');
+  l.part = 1;
+  const back = unpackLesson(JSON.parse(JSON.stringify(packLesson(l))));
+  assert.deepEqual([back.history, back.part, back.step.id], [l.history, 1, 'l16']);
+  assert.equal(back.step.points.length, 5);
+  assert.equal(unpackLesson({ stepId: 'нет', history: [] }), null);
 });
