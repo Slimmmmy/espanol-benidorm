@@ -122,6 +122,46 @@ export function splitByLang(text) {
 // Кусок → то, что произносим: без разметки и повисших знаков.
 export const speakable = (s) => String(s || '').replace(/[*_`#>«»"“”()[\]]/g, ' ').replace(/\s+/g, ' ').replace(/ (?=[.,!?…;:])/g, '').replace(/^[\s,.;:\-–—]+/, '').replace(/[\s,;:\-–—]+$/, '').trim();
 
+// Похожие буквы двух алфавитов: модель иногда пишет «Нe» с латинской «e», и слово рвётся на два языка.
+const LAT = 'aeopcyxkmtbhABEKMHOPCTYX';
+const CYR = 'аеорсухкмтвнАВЕКМНОРСТУХ';
+function fixLookalikes(text, lang) {
+  const [from, to] = lang === 'ru' ? [LAT, CYR] : [CYR, LAT];
+  return String(text || '').replace(/[\p{L}\p{M}]+/gu, (w) => {
+    const mixed = /\p{Script=Cyrillic}/u.test(w) && /\p{Script=Latin}/u.test(w);
+    if (!mixed && !(w.length === 1 && lang === 'ru')) return w;
+    return [...w].map((c) => { const i = from.indexOf(c); return i < 0 ? c : to[i]; }).join('');
+  });
+}
+
+const MAX_PART = 260;
+// Куски реплики → то, что уходит в озвучку: в каждом один язык, соседние на одном языке склеены (голосу нужен контекст),
+// каждый — законченная фраза с большой буквы и с точкой. Чистая функция.
+export function normalizeParts(parts) {
+  const out = [];
+  for (const p of parts || []) {
+    const lang = p && p.lang === 'es' ? 'es' : 'ru';
+    for (const seg of splitByLang(fixLookalikes(p && p.text, lang))) {
+      let t = speakable(seg.text);
+      if (!t) continue;
+      t = t[0].toUpperCase() + t.slice(1);
+      if (!/[.!?…]$/.test(t)) t += '.';
+      const last = out[out.length - 1];
+      if (last && last.lang === seg.lang && last.text.length + t.length < MAX_PART) last.text += ` ${t}`;
+      else out.push({ lang: seg.lang, text: t });
+    }
+  }
+  return out;
+}
+
+// Реплика, в которой языки перемешаны внутри фразы: на слух это обрывки вроде «а», «а не», и синтезатор их коверкает.
+export function isChoppy(parts) {
+  return (parts || []).some((p) => {
+    const segs = splitByLang(fixLookalikes(p && p.text, p && p.lang)).filter((x) => speakable(x.text));
+    return segs.length > 1 || (segs[0] && segs[0].lang !== p.lang);
+  }) || normalizeParts(parts).some((p) => p.lang === 'ru' && /^(а|и|но|или|не|у|в|с|к|на|а не|а у|и не|но не)\.$/i.test(p.text));
+}
+
 // Тело запроса к Google TTS. Чистая функция.
 export function buildGoogleRequest(text, voiceId, rate = 1) {
   const name = googleVoiceName(voiceId);
@@ -426,7 +466,7 @@ export async function playCue(kind) {
 // Голос телефона: сказать кусок на его языке и дождаться конца. onend на iPhone приходит не всегда, поэтому есть предел.
 function deviceSayPart(part) {
   if (!deviceSpeakAvailable()) return Promise.resolve();
-  const u = new SpeechSynthesisUtterance(speakable(part.text));
+  const u = new SpeechSynthesisUtterance(part.text);
   u.lang = part.lang === 'ru' ? 'ru-RU' : 'es-ES';
   const v = part.lang === 'ru' ? speechSynthesis.getVoices().find((x) => /^ru/i.test(x.lang || '')) : currentVoice();
   if (v) u.voice = v;
@@ -439,36 +479,37 @@ function deviceSayPart(part) {
   });
 }
 
-// Русская речь с испанскими вставками: каждый язык — своим произношением, голос один и тот же.
+// Реплика урока: куски { lang, text }, каждый — своим произношением, голос один и тот же.
+// from — с какого куска начать, onPart(i) — какой звучит сейчас (по нему урок продолжается после паузы).
 // Возвращает true, если договорили до конца, и false, если остановили.
-export async function speakMixed(text) {
+export async function speakParts(parts, { from = 0, onPart } = {}) {
   stopAll();
   const token = playToken;
-  const parts = splitByLang(text).filter((p) => speakable(p.text));
   const id = voiceFor();
-  const failed = {}; // язык, который Google не озвучил, — дальше голосом телефона
   const jobs = [];
   lastError = '';
+  const synth = (p) => synthesize(p.text, p.lang === 'ru' ? russianVoiceName(id, cfg.main) : id, cfg.rate, false);
   const start = (i) => {
     const p = parts[i];
-    if (!p || jobs[i] || !cloudOn() || failed[p.lang]) return;
-    jobs[i] = synthesize(speakable(p.text), p.lang === 'ru' ? russianVoiceName(id, cfg.main) : id, cfg.rate, false);
+    if (!p || jobs[i] || !cloudOn()) return;
+    // Одна осечка сети не должна посреди урока сменить голос на телефонный.
+    jobs[i] = synth(p).catch(() => new Promise((r) => { setTimeout(r, 700); }).then(() => synth(p)));
     jobs[i].catch(() => {});
   };
-  for (let i = 0; i < parts.length; i++) {
+  for (let i = from; i < parts.length; i++) {
+    if (onPart) onPart(i);
     // Следующие куски готовим заранее, чтобы между языками не было пауз.
-    for (let k = i; k < i + 4; k++) start(k);
+    for (let k = i; k < i + 3; k++) start(k);
     if (jobs[i]) {
       try {
-        const { blob, playRate } = await untilStopped(jobs[i]) || {};
+        const got = await untilStopped(jobs[i]);
         if (token !== playToken) return false;
-        await untilStopped(playBlob(blob, playRate, token));
+        await untilStopped(playBlob(got.blob, got.playRate, token));
         if (token !== playToken) return false;
         continue;
       } catch (e) {
         if (token !== playToken) return false;
         lastError = e.message;
-        failed[parts[i].lang] = true;
       }
     }
     await untilStopped(deviceSayPart(parts[i]));

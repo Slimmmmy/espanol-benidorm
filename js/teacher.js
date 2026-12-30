@@ -14,7 +14,7 @@ import { getSetting, setSetting, getVocab, putWord } from './db.js';
 import { newCard } from './srs.js';
 import { speak } from './tts.js';
 import { icon } from './icons.js';
-import { openVoiceLesson, voiceLessonState } from './voicelesson.js';
+import { openVoiceLesson, voiceLessonState, restoreVoiceLessons } from './voicelesson.js';
 
 let busy = false;
 let lesson = null;   // текущие упражнения
@@ -432,6 +432,7 @@ async function checkLesson(container) {
 
 async function render(container) {
   container.innerHTML = '<h1>Учебник</h1><p class="status">Открываю…</p>';
+  await restoreVoiceLessons();
   await renderToc(container);
 }
 
